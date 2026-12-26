@@ -1,4 +1,5 @@
 <script lang="ts">
+  import mark from '../assets/icon.png';
   import { shell } from '../lib/shell.svelte';
   import Icon from './Icon.svelte';
 
@@ -19,7 +20,7 @@
      and inputs inside are left out of that. -->
 <header data-tauri-drag-region="deep">
   <span class="name">
-    <span class="mark"><Icon name="down" size={13} color="var(--down)" /><Icon name="up" size={13} color="var(--up)" /></span>
+    <img src={mark} alt="" width="22" height="22" />
     Traflet
   </span>
   <nav aria-label="View">
@@ -38,7 +39,6 @@
 <style>
   header { position: sticky; top: 0; z-index: 20; display: flex; flex: none; align-items: center; gap: 4px; height: 40px; padding: 0 6px 0 16px; background: var(--sky); }
   .name { display: flex; align-items: center; gap: 8px; margin-right: auto; font: 700 14px var(--display); }
-  .mark { display: flex; }
   nav { display: flex; gap: 2px; margin-right: auto; }
   nav .btn { height: 28px; }
   nav .btn[aria-pressed='true'] { background: var(--surface); font-weight: 600; }
