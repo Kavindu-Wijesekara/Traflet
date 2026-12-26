@@ -29,7 +29,10 @@ fetch nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.49.2/n
 tar -xzf nfpm.tar.gz -C bin nfpm
 
 export RUSTUP_HOME=$tools/rustup CARGO_HOME=$tools/cargo
-curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable -c clippy
+fetch rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init \
+    dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+chmod +x rustup-init
+./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.96.1 -c clippy
 "$CARGO_HOME/bin/rustup" toolchain install "$nightly" --profile minimal -c rust-src
 
 cat >env <<END
