@@ -9,7 +9,7 @@ import "../code/logic.js" as Logic
 PlasmoidItem {
     id: root
 
-    readonly property string statusCommand: "/usr/local/bin/traflet-status"
+    readonly property string statusCommand: "traflet-status"
     readonly property string appCommand: "kstart --application traflet"
 
     // Last good reading, null until one arrives or while the command fails.

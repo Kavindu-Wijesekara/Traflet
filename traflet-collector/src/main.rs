@@ -42,11 +42,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(dir) = db.parent() {
         fs::create_dir_all(dir)?;
     }
+    if !Path::new(CGROUP_ROOT).join("cgroup.controllers").exists() {
+        return Err(format!("Traflet needs cgroup v2 mounted at {CGROUP_ROOT}").into());
+    }
     let store = Store::open(&db)?;
 
     // Dropping `bpf`, or the process ending in any way, detaches the programs.
-    let mut bpf = Ebpf::load(aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/traflet-ebpf")))?;
-    attach(&mut bpf)?;
+    let mut bpf = Ebpf::load(aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/traflet-ebpf")))
+        .map_err(|e| unsupported(&e))?;
+    attach(&mut bpf).map_err(|e| unsupported(&e))?;
 
     let stop = Arc::new(AtomicBool::new(false));
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
@@ -116,6 +120,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
+/// Loading fails mostly on old or cut down kernels, so say which this one is.
+fn unsupported(error: &dyn std::fmt::Display) -> String {
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    format!("could not start counting on kernel {} (Linux 5.8 or later is needed): {error}", kernel.trim())
+}
+
 fn attach(bpf: &mut Ebpf) -> Result<(), Box<dyn Error>> {
     let root = File::open(CGROUP_ROOT)?;
     // These attach through bpf_link, which always shares the cgroup with other
@@ -149,9 +159,9 @@ fn publish(path: &Path, text: &str) -> io::Result<()> {
         _ => {}
     }
     // `create_new` fails on anything already there, links included.
-    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o644).open(&next)?;
-    // The umask may have narrowed the mode, and every user has to read this.
-    file.set_permissions(Permissions::from_mode(0o644))?;
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o640).open(&next)?;
+    // The umask may have narrowed the mode, and the "traflet" group has to read this.
+    file.set_permissions(Permissions::from_mode(0o640))?;
     file.write_all(text.as_bytes())?;
     fs::rename(next, path)
 }
@@ -318,7 +328,7 @@ mod tests {
         publish(&path, "one").unwrap();
         publish(&path, "two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
         assert!(!path.with_extension("new").exists());
     }
 

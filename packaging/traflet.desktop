@@ -2,7 +2,7 @@
 Type=Application
 Name=Traflet
 Comment=See which apps used your data, day by day
-Exec=/usr/local/bin/traflet
+Exec=traflet
 Icon=traflet
 Terminal=false
 Categories=System;Monitor;

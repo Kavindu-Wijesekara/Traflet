@@ -1,6 +1,7 @@
 //! Read-only view of the collector's database.
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Result, params};
+use rusqlite::{Connection, Error, OpenFlags, OptionalExtension, Result, ffi, params};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -30,12 +31,21 @@ pub struct Detail {
 
 /// `None` when there is no database yet. It is never created here.
 pub fn open(path: &Path) -> Result<Option<Connection>> {
-    if matches!(path.try_exists(), Ok(false)) {
-        return Ok(None);
+    match path.try_exists() {
+        Ok(false) => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(no_access()),
+        _ => {}
     }
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(Duration::from_millis(500))?;
     Ok(Some(conn))
+}
+
+fn no_access() -> Error {
+    Error::SqliteFailure(
+        ffi::Error::new(ffi::SQLITE_PERM),
+        Some("Your account may not read the history yet. Run: sudo usermod -aG traflet $USER, then log out and in again.".into()),
+    )
 }
 
 pub fn days(conn: &Connection, from: &str, to: &str) -> Result<Vec<Usage<String>>> {

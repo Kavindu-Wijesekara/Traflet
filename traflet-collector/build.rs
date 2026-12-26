@@ -12,8 +12,11 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
     }
     let target_dir = out.join("ebpf-target");
+    // Releases pin one nightly, so that a build can be repeated.
+    println!("cargo:rerun-if-env-changed=TRAFLET_NIGHTLY");
+    let nightly = env::var("TRAFLET_NIGHTLY").unwrap_or_else(|_| "nightly".into());
     let status = Command::new("rustup")
-        .args(["run", "nightly", "cargo", "build", "--release"])
+        .args(["run", &nightly, "cargo", "build", "--release"])
         .args(["--target", "bpfel-unknown-none", "-Z", "build-std=core"])
         .args(["--config", r#"target.bpfel-unknown-none.rustflags=["-C","debuginfo=2","-C","link-arg=--btf"]"#])
         .arg("--target-dir")

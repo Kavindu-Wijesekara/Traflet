@@ -2,13 +2,17 @@
 Description=Traflet, records per-app data usage
 
 [Service]
-ExecStart=/usr/local/bin/traflet-collector
+ExecStart=/usr/bin/traflet-collector
 Restart=on-failure
 RestartSec=10
 # /var/lib/traflet (history) and /run/traflet (live feed)
 StateDirectory=traflet
 RuntimeDirectory=traflet
-UMask=0022
+# Only root and the "traflet" group may read what was recorded.
+Group=traflet
+StateDirectoryMode=0750
+RuntimeDirectoryMode=0750
+UMask=0027
 # Load and attach the counting programs, and read which program and network
 # namespace each process belongs to. Nothing else.
 CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_SYS_PTRACE
