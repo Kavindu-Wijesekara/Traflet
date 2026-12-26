@@ -1,0 +1,21 @@
+[Unit]
+Description=Traflet, records per-app data usage
+
+[Service]
+ExecStart=/usr/local/bin/traflet-collector
+Restart=on-failure
+RestartSec=10
+# /var/lib/traflet (history) and /run/traflet (live feed)
+StateDirectory=traflet
+RuntimeDirectory=traflet
+UMask=0022
+# Load and attach the counting programs, and read which program and network
+# namespace each process belongs to. Nothing else.
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
