@@ -97,18 +97,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "traflet-common"
-version = "0.1.0"
-
-[[package]]
-name = "traflet-ebpf"
-version = "0.1.0"
-dependencies = [
- "aya-ebpf",
- "traflet-common",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -241,6 +229,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
+]
+
+[[package]]
+name = "traflet-common"
+version = "0.1.0"
+
+[[package]]
+name = "traflet-ebpf"
+version = "0.1.0"
+dependencies = [
+ "aya-ebpf",
+ "traflet-common",
 ]
 
 [[package]]

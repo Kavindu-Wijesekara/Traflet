@@ -116,46 +116,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "traflet-collector"
-version = "0.1.0"
-dependencies = [
- "aya",
- "chrono",
- "traflet-common",
- "rusqlite",
- "signal-hook",
- "tempfile",
-]
-
-[[package]]
-name = "traflet-common"
-version = "0.1.0"
-dependencies = [
- "aya",
-]
-
-[[package]]
-name = "traflet-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "freedesktop-icons",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "traflet-status"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "traflet-core",
- "serde_json",
-]
-
-[[package]]
 name = "dirs"
 version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -737,6 +697,46 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "traflet-collector"
+version = "0.1.0"
+dependencies = [
+ "aya",
+ "chrono",
+ "rusqlite",
+ "signal-hook",
+ "tempfile",
+ "traflet-common",
+]
+
+[[package]]
+name = "traflet-common"
+version = "0.1.0"
+dependencies = [
+ "aya",
+]
+
+[[package]]
+name = "traflet-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "freedesktop-icons",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "traflet-status"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+ "traflet-core",
+]
 
 [[package]]
 name = "unicode-ident"
