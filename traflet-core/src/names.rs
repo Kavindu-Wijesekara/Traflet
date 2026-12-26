@@ -46,6 +46,11 @@ impl Names {
         if let Some((name, icon)) = group {
             return Entry { name: name.into(), icon: Some(icon.into()) };
         }
+        // npm puts its whole command line in the process name.
+        let key = match key.split_once(' ') {
+            Some((tool @ ("npm" | "npx"), _)) => tool,
+            _ => key,
+        };
         self.entries
             .get(key)
             .cloned()

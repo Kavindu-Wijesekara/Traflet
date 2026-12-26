@@ -1,0 +1,111 @@
+/* Download is blue and upload is pink everywhere. Both pairs were checked with
+   the dataviz palette validator against their own surface. */
+:root {
+  color-scheme: light;
+  --sky: #dfe9f8;
+  --ground: #f6f8fc;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --ink: #14213a;
+  --ink-2: #53617b;
+  --line: #dde4ef;
+  --line-strong: #bcc7d9;
+  --hover: #edf2fa;
+  --picked: #dfeafc;
+  --down: #1f74e0;
+  --up: #e0559a;
+  --button: #14213a;
+  --on-button: #ffffff;
+  --warn: #fbb315;
+  --critical: #dc3c3d;
+  --track: #d3e2f8;
+  --lift: 0 12px 32px rgb(20 33 58 / 0.18), 0 2px 6px rgb(20 33 58 / 0.1);
+
+  --display: 'Red Hat Display Variable', 'Red Hat Display', system-ui, sans-serif;
+  --text: 'Red Hat Text Variable', 'Red Hat Text', system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --sky: #1a2a48;
+    --ground: #0f1a2e;
+    --surface: #14213a;
+    --raised: #1d2d4b;
+    --ink: #edf2fb;
+    --ink-2: #a3b1ca;
+    --line: #25365a;
+    --line-strong: #435680;
+    --hover: #1a2947;
+    --picked: #213964;
+    --down: #3d95f5;
+    --up: #e8609f;
+    --button: #edf2fb;
+    --on-button: #14213a;
+    --track: #223d68;
+    --lift: 0 16px 40px rgb(3 8 20 / 0.55), 0 0 0 1px #2c4068;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 14px/1.45 var(--text);
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  user-select: none;
+}
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--down); outline-offset: 2px; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--hover); }
+.btn.solid { background: var(--button); color: var(--on-button); }
+.btn.solid:hover { opacity: 0.88; }
+.btn.square { width: 34px; padding: 0; justify-content: center; }
+.btn[aria-pressed='true'] { background: var(--picked); }
+
+.num { font-variant-numeric: tabular-nums; }
+.quiet { color: var(--ink-2); }
+.hidden-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The small box that follows the pointer on charts. */
+.tip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--raised);
+  box-shadow: var(--lift);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.tip strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tip div { display: flex; align-items: center; gap: 7px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+}

@@ -1,10 +1,11 @@
 //! The background service: loads the kernel programs, reads their counters and
-//! saves daily totals. Run as root. Usage: traflet-collector [database path]
+//! saves daily and hourly totals. Run as root. Usage: traflet-collector [database path]
 //! With a database path given, the live feed is written beside it.
 
 use aya::Ebpf;
 use aya::maps::{MapData, PerCpuHashMap};
 use aya::programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSock};
+use chrono::Timelike;
 use traflet_collector::account::{Accounts, Iface};
 use traflet_collector::collect::{self, Group};
 use traflet_collector::live::Live;
@@ -13,8 +14,9 @@ use traflet_collector::appkey::SHARED_LABEL;
 use traflet_common::{Key, Value};
 use std::collections::HashMap;
 use std::error::Error;
-use std::fs::{self, File};
-use std::os::unix::fs::MetadataExt;
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,8 +28,8 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 const READ_EVERY: Duration = Duration::from_secs(2);
 const WRITE_EVERY: Duration = Duration::from_secs(30);
 
-/// Bytes waiting to be written, by day and app.
-type Pending = HashMap<(String, String), (u64, u64)>;
+/// Bytes waiting to be written, by day, hour and app.
+type Pending = HashMap<(String, u8, String), (u64, u64)>;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let given = std::env::args_os().nth(1).map(PathBuf::from);
@@ -78,7 +80,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         walk(Path::new(CGROUP_ROOT), &own_netns, &mut groups);
         read_interfaces(&mut interfaces);
         read_processes(&rows, &mut processes);
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let local = chrono::Local::now();
+        let (today, hour) = (local.format("%Y-%m-%d").to_string(), local.hour() as u8);
         let deltas = accounts.tick(&collect::samples(&rows, &groups, &interfaces, &processes));
         live.push(now_ms(), last_read.elapsed().as_millis().max(1) as u64, &deltas);
         last_read = Instant::now();
@@ -87,7 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("could not write the live feed: {error}");
         }
         for delta in deltas {
-            let sum = pending.entry((today.clone(), delta.app)).or_default();
+            let sum = pending.entry((today.clone(), hour, delta.app)).or_default();
             sum.0 += delta.rx;
             sum.1 += delta.tx;
         }
@@ -126,16 +129,26 @@ fn attach(bpf: &mut Ebpf) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Replaces the file in one step, so the window never reads half of it.
-fn publish(path: &Path, text: &str) -> std::io::Result<()> {
+/// Replaces the file in one step, so a reader never sees half of it. This runs
+/// as root, possibly in a folder a user can write to, so it never writes through
+/// a file or link that is already there.
+fn publish(path: &Path, text: &str) -> io::Result<()> {
     let next = path.with_extension("new");
-    fs::write(&next, text)?;
+    match fs::remove_file(&next) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    // `create_new` fails on anything already there, links included.
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o644).open(&next)?;
+    // The umask may have narrowed the mode, and every user has to read this.
+    file.set_permissions(Permissions::from_mode(0o644))?;
+    file.write_all(text.as_bytes())?;
     fs::rename(next, path)
 }
 
 /// Saves what is pending. On failure it is kept for the next attempt.
 fn write(store: &Store, pending: &mut Pending) {
-    pending.retain(|(day, app), (rx, tx)| match store.add(day, app, *rx, *tx) {
+    pending.retain(|(day, hour, app), (rx, tx)| match store.add(day, *hour, app, *rx, *tx) {
         Ok(()) => false,
         Err(error) => {
             eprintln!("could not save usage: {error}");
@@ -199,7 +212,13 @@ fn read_processes(rows: &[(Key, Value)], found: &mut HashMap<u32, String>) {
             continue;
         }
         if let Ok(name) = fs::read_to_string(format!("/proc/{}/comm", key.tgid)) {
-            found.insert(key.tgid, name.trim_end().to_string());
+            // Tools such as npm rewrite this to their command line.
+            let name = name.trim_end();
+            let name = match name.split_once(' ') {
+                Some((tool @ ("npm" | "npx"), _)) => tool,
+                _ => name,
+            };
+            found.insert(key.tgid, name.to_string());
         }
     }
 }
@@ -222,4 +241,36 @@ fn now_ms() -> u64 {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn publish_replaces_the_file_readable_by_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live.tsv");
+        publish(&path, "one").unwrap();
+        publish(&path, "two").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
+        assert!(!path.with_extension("new").exists());
+    }
+
+    #[test]
+    fn publish_never_writes_through_a_planted_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::write(&victim, "keep me").unwrap();
+        fs::set_permissions(&victim, fs::Permissions::from_mode(0o600)).unwrap();
+        let path = dir.path().join("live.tsv");
+        symlink(&victim, path.with_extension("new")).unwrap();
+        publish(&path, "feed").unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep me");
+        assert_eq!(fs::metadata(&victim).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "feed");
+    }
 }

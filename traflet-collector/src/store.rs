@@ -1,4 +1,4 @@
-//! Daily totals in SQLite. The collector is the only writer.
+//! Daily and hourly totals in SQLite. The collector is the only writer.
 
 use rusqlite::{Connection, Result, params};
 use std::path::Path;
@@ -22,6 +22,14 @@ impl Store {
                  tx_bytes INTEGER NOT NULL,
                  PRIMARY KEY (day, app)
              );
+             CREATE TABLE IF NOT EXISTS usage_hourly (
+                 day TEXT NOT NULL,
+                 hour INTEGER NOT NULL,
+                 app TEXT NOT NULL,
+                 rx_bytes INTEGER NOT NULL,
+                 tx_bytes INTEGER NOT NULL,
+                 PRIMARY KEY (day, hour, app)
+             );
              CREATE TABLE IF NOT EXISTS heartbeat (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
                  ts INTEGER NOT NULL
@@ -30,15 +38,25 @@ impl Store {
         Ok(Store { conn })
     }
 
-    pub fn add(&self, day: &str, app: &str, rx: u64, tx: u64) -> Result<()> {
-        self.conn.execute(
+    /// Adds to the day's and the hour's totals, both or neither. `day` and
+    /// `hour` are local time.
+    pub fn add(&self, day: &str, hour: u8, app: &str, rx: u64, tx: u64) -> Result<()> {
+        let change = self.conn.unchecked_transaction()?;
+        change.execute(
             "INSERT INTO usage (day, app, rx_bytes, tx_bytes) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (day, app) DO UPDATE SET
                  rx_bytes = rx_bytes + excluded.rx_bytes,
                  tx_bytes = tx_bytes + excluded.tx_bytes",
             params![day, app, rx as i64, tx as i64],
         )?;
-        Ok(())
+        change.execute(
+            "INSERT INTO usage_hourly (day, hour, app, rx_bytes, tx_bytes) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (day, hour, app) DO UPDATE SET
+                 rx_bytes = rx_bytes + excluded.rx_bytes,
+                 tx_bytes = tx_bytes + excluded.tx_bytes",
+            params![day, hour, app, rx as i64, tx as i64],
+        )?;
+        change.commit()
     }
 
     /// Records that the collector is alive (Unix seconds).
@@ -68,9 +86,9 @@ mod tests {
     fn adding_twice_sums_and_days_stay_separate() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("u.db")).unwrap();
-        store.add("2026-12-25", "firefox", 10, 1).unwrap();
-        store.add("2026-12-25", "firefox", 5, 2).unwrap();
-        store.add("2026-12-26", "firefox", 7, 3).unwrap();
+        store.add("2026-12-25", 9, "firefox", 10, 1).unwrap();
+        store.add("2026-12-25", 10, "firefox", 5, 2).unwrap();
+        store.add("2026-12-26", 9, "firefox", 7, 3).unwrap();
         assert_eq!(
             rows(&store.conn),
             vec![
@@ -85,7 +103,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("u.db");
         let store = Store::open(&path).unwrap();
-        store.add("2026-12-26", "firefox", 1, 1).unwrap();
+        store.add("2026-12-26", 0, "firefox", 1, 1).unwrap();
         store.heartbeat(100).unwrap();
         store.heartbeat(200).unwrap();
         let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -94,5 +112,58 @@ mod tests {
             .query_row("SELECT count(*), max(ts) FROM heartbeat", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!(beats, (1, 200));
+    }
+
+    fn hourly(conn: &Connection) -> Vec<(String, i64, String, i64, i64)> {
+        let mut stmt = conn
+            .prepare("SELECT day, hour, app, rx_bytes, tx_bytes FROM usage_hourly ORDER BY day, hour, app")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn hours_are_kept_apart_and_summed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("u.db")).unwrap();
+        store.add("2026-12-26", 9, "firefox", 10, 1).unwrap();
+        store.add("2026-12-26", 9, "firefox", 5, 2).unwrap();
+        store.add("2026-12-26", 23, "firefox", 7, 3).unwrap();
+        assert_eq!(
+            hourly(&store.conn),
+            vec![
+                ("2026-12-26".into(), 9, "firefox".into(), 15, 3),
+                ("2026-12-26".into(), 23, "firefox".into(), 7, 3),
+            ]
+        );
+        assert_eq!(rows(&store.conn), vec![("2026-12-26".into(), "firefox".into(), 22, 6)]);
+    }
+
+    #[test]
+    fn a_failed_hourly_write_leaves_the_day_total_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("u.db")).unwrap();
+        store.conn.execute_batch("DROP TABLE usage_hourly").unwrap();
+        assert!(store.add("2026-12-26", 9, "firefox", 10, 1).is_err());
+        assert_eq!(rows(&store.conn), vec![]);
+    }
+
+    #[test]
+    fn an_older_database_gains_the_hourly_table_and_keeps_its_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("u.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE usage (day TEXT NOT NULL, app TEXT NOT NULL, rx_bytes INTEGER NOT NULL,
+                     tx_bytes INTEGER NOT NULL, PRIMARY KEY (day, app));
+                 INSERT INTO usage VALUES ('2026-12-25', 'firefox', 10, 1);",
+            )
+            .unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(rows(&store.conn).len(), 1);
+        assert_eq!(hourly(&store.conn), vec![]);
     }
 }

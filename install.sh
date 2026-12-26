@@ -9,9 +9,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
 build=${TRAFLET_BUILD:-$home/.cache/traflet-target}/release
 
-for bin in traflet-gui traflet-collector; do
+for bin in traflet-collector traflet-status; do
     [[ -x $build/$bin ]] || { echo "Not built: $build/$bin" >&2; exit 1; }
 done
+
+window=$home/.cache/traflet-tauri-target/release/traflet
+[[ -x $window ]] || { echo "Not built: $window" >&2; exit 1; }
 
 # A copy started by hand would count the same traffic into another database.
 if ! systemctl is-active --quiet traflet && pgrep -x 'traflet-collect|traflet-collect' >/dev/null; then
@@ -19,7 +22,12 @@ if ! systemctl is-active --quiet traflet && pgrep -x 'traflet-collect|traflet-co
     exit 1
 fi
 
-install -Dm755 "$build/traflet-gui" /usr/local/bin/traflet
+install -Dm755 "$window" /usr/local/bin/traflet
+install -Dm755 "$build/traflet-status" /usr/local/bin/traflet-status
+# Panel widget, for all users. Replaced whole, so removed files do not linger.
+widget=/usr/share/plasma/plasmoids/org.traflet.widget
+rm -rf "$widget"
+(cd "$here/widget/package" && find . -type f -exec install -Dm644 {} "$widget/{}" \;)
 install -Dm755 "$build/traflet-collector" /usr/local/bin/traflet-collector
 install -Dm644 "$here/packaging/traflet.service" /etc/systemd/system/traflet.service
 install -Dm644 "$here/packaging/traflet.desktop" /usr/local/share/applications/traflet.desktop
@@ -44,6 +52,7 @@ systemctl restart traflet
 sleep 3
 if systemctl is-active --quiet traflet; then
     echo "Traflet is recording. Open \"Traflet\" from the app menu."
+    echo "Panel widget: right-click the panel, Add or Manage Widgets, Traflet."
 else
     echo "The service did not start:" >&2
     journalctl -u traflet -n 15 --no-pager >&2

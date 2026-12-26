@@ -1,4 +1,4 @@
 [workspace]
 resolver = "3"
-members = ["traflet-common", "traflet-collector", "traflet-gui"]
-exclude = ["traflet-ebpf"]
+members = ["traflet-common", "traflet-collector", "traflet-core", "traflet-status"]
+exclude = ["traflet-ebpf", "app/src-tauri"]

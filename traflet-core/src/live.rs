@@ -7,19 +7,13 @@ const STALE_MS: u64 = 10_000;
 /// "Right now" averages over this long, so the list does not flicker.
 const NOW_MS: u64 = 10_000;
 
-/// One reading, in bytes per second.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point {
-    pub age_ms: u64,
-    pub down: f64,
-    pub up: f64,
-}
+use crate::Point;
 
 #[derive(Debug, PartialEq)]
 pub struct Feed {
     /// Oldest first.
     pub points: Vec<Point>,
-    /// App, down and up in bytes per second, fastest first.
+    /// App key, down and up in bytes per second, fastest first.
     pub apps: Vec<(String, f64, f64)>,
 }
 

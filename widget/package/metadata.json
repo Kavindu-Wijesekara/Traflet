@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Category": "System Information",
+        "Description": "Network speed, today's data use and the apps using it",
+        "Icon": "traflet",
+        "Id": "org.traflet.widget",
+        "Name": "Traflet",
+        "Version": "2.0"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

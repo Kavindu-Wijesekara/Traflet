@@ -9,7 +9,9 @@ For Fedora (and likely other Linux with cgroup v2 and BTF).
   block or change traffic.
 - `traflet-collector`: a root service that reads the counters and saves daily
   totals in `/var/lib/traflet/usage.db`.
-- `traflet-gui`: the window.
+- `app`: the window (Tauri).
+- `widget`: the KDE Plasma panel widget, fed by `traflet-status`.
+- `traflet-core`: reading and totals shared by the window and the widget.
 
 The history is readable by every user account on the computer.
 
@@ -18,6 +20,12 @@ The history is readable by every user account on the computer.
 Needs stable Rust 1.96 or newer, nightly Rust with `rust-src`, and `bpf-linker`.
 
     CARGO_TARGET_DIR=~/.cache/traflet-target cargo build --release
+
+The window also needs `webkit2gtk4.1-devel librsvg2-devel libappindicator-gtk3-devel`
+and Node:
+
+    cd app && npm ci
+    CARGO_TARGET_DIR=~/.cache/traflet-tauri-target npm run tauri build -- --no-bundle
 
 ## Install and remove
 

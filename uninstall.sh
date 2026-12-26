@@ -5,7 +5,8 @@ set -euo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Run with: sudo bash uninstall.sh" >&2; exit 1; }
 systemctl disable --now traflet 2>/dev/null || true
-rm -f /usr/local/bin/traflet /usr/local/bin/traflet-collector \
+rm -rf /usr/share/plasma/plasmoids/org.traflet.widget
+rm -f /usr/local/bin/traflet /usr/local/bin/traflet-collector /usr/local/bin/traflet-status \
     /etc/systemd/system/traflet.service /usr/local/share/applications/traflet.desktop \
     /usr/local/share/icons/hicolor/scalable/apps/traflet.svg
 systemctl daemon-reload
