@@ -29,6 +29,9 @@ never blocks or changes traffic.
 
 ## Install
 
+> No package has been released yet, and the packages are untested. For now,
+> [build from source](#build-from-source).
+
 Download the package for your system from the
 [releases page](https://github.com/Kavindu-Wijesekara/Traflet/releases), then:
 
