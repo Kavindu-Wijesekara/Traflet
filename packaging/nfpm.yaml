@@ -1,0 +1,40 @@
+# Read by packaging/build.sh, from the repository root.
+name: traflet
+arch: amd64
+version: ${VERSION}
+release: 1
+maintainer: Kavindu Wijesekara <75007422+Kavindu-Wijesekara@users.noreply.github.com>
+description: Shows how much data each app used, day by day
+homepage: https://github.com/Kavindu-Wijesekara/Traflet
+license: MIT
+section: net
+contents:
+  - { src: dist/bin/traflet, dst: /usr/bin/traflet, file_info: { mode: 0755 } }
+  - { src: dist/bin/traflet-collector, dst: /usr/bin/traflet-collector, file_info: { mode: 0755 } }
+  - { src: dist/bin/traflet-status, dst: /usr/bin/traflet-status, file_info: { mode: 0755 } }
+  - { src: packaging/traflet.service, dst: /usr/lib/systemd/system/traflet.service, file_info: { mode: 0644 } }
+  - { src: packaging/traflet.sysusers, dst: /usr/lib/sysusers.d/traflet.conf, file_info: { mode: 0644 } }
+  - { src: packaging/traflet.desktop, dst: /usr/share/applications/traflet.desktop, file_info: { mode: 0644 } }
+  - { src: packaging/icons/48x48/traflet.png, dst: /usr/share/icons/hicolor/48x48/apps/traflet.png, file_info: { mode: 0644 } }
+  - { src: packaging/icons/64x64/traflet.png, dst: /usr/share/icons/hicolor/64x64/apps/traflet.png, file_info: { mode: 0644 } }
+  - { src: packaging/icons/128x128/traflet.png, dst: /usr/share/icons/hicolor/128x128/apps/traflet.png, file_info: { mode: 0644 } }
+  - { src: packaging/icons/256x256/traflet.png, dst: /usr/share/icons/hicolor/256x256/apps/traflet.png, file_info: { mode: 0644 } }
+  - { src: packaging/icons/512x512/traflet.png, dst: /usr/share/icons/hicolor/512x512/apps/traflet.png, file_info: { mode: 0644 } }
+  - { src: widget/package/, dst: /usr/share/plasma/plasmoids/org.traflet.widget, type: tree }
+  - { src: LICENSE, dst: /usr/share/licenses/traflet/LICENSE, file_info: { mode: 0644 } }
+  - { src: traflet-ebpf/LICENSE-GPL2, dst: /usr/share/licenses/traflet/LICENSE-GPL2, file_info: { mode: 0644 } }
+scripts:
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh
+overrides:
+  deb:
+    depends: [systemd, libgtk-3-0, libwebkit2gtk-4.1-0]
+  # Library names, because Fedora and openSUSE name the packages differently.
+  rpm:
+    depends: [systemd, "libgtk-3.so.0()(64bit)", "libwebkit2gtk-4.1.so.0()(64bit)"]
+  archlinux:
+    depends: [systemd, gtk3, webkit2gtk-4.1]
+archlinux:
+  scripts:
+    postupgrade: packaging/scripts/postinstall.sh

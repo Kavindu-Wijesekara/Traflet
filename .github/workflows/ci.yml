@@ -1,0 +1,27 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash packaging/ci-setup.sh
+      - name: Rust tests
+        run: |
+          source /opt/traflet-build/env
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Window and widget tests
+        run: |
+          source /opt/traflet-build/env
+          (cd app && npm ci && npm run check && npm test && npm run build)
+          (cd app/src-tauri && cargo test --locked)
+          node --test widget/tests/logic.test.js
