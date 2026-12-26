@@ -2,6 +2,7 @@
 name = "traflet-collector"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 aya = "0.14"

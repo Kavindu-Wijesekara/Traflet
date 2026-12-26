@@ -635,30 +635,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "traflet"
-version = "0.2.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "traflet-core",
- "gtk",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
-]
-
-[[package]]
-name = "traflet-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "freedesktop-icons",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "dbus"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3680,6 +3656,30 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "traflet"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "gtk",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "traflet-core",
+]
+
+[[package]]
+name = "traflet-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "freedesktop-icons",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "tray-icon"
