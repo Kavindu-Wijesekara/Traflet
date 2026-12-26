@@ -181,11 +181,16 @@ fn walk(dir: &Path, own_netns: &Path, groups: &mut HashMap<u64, Group>) {
             ),
             own_netns: false,
             program: String::new(),
+            main_program: String::new(),
+            main_folder: String::new(),
         });
         // A container's cgroup can exist briefly before its process moves
         // into the new namespace, so keep looking until one is seen.
+        if group.main_program.is_empty() {
+            (group.main_program, group.main_folder) = main_process(dir);
+        }
         if group.program.is_empty() && group.path.contains(SHARED_LABEL) {
-            group.program = program_name(dir);
+            group.program = file_name(&group.main_program);
         }
         if !group.own_netns {
             group.own_netns = netns_differs(dir, own_netns);
@@ -204,15 +209,28 @@ fn netns_differs(cgroup: &Path, own_netns: &Path) -> bool {
     fs::read_link(format!("/proc/{pid}/ns/net")).is_ok_and(|ns| ns != own_netns)
 }
 
-/// File name of the main program in a cgroup, skipping crash reporters.
-fn program_name(cgroup: &Path) -> String {
+/// Executable and working folder of the main program in a cgroup, skipping
+/// crash reporters. Empty while the group has no process.
+fn main_process(cgroup: &Path) -> (String, String) {
     let procs = fs::read_to_string(cgroup.join("cgroup.procs")).unwrap_or_default();
     procs
         .lines()
-        .filter_map(|pid| fs::read_link(format!("/proc/{pid}/exe")).ok())
-        .filter_map(|exe| exe.file_name()?.to_str().map(|n| n.trim_end_matches(" (deleted)").to_string()))
-        .find(|name| !name.contains("crashpad"))
+        .map(|pid| (link(pid, "exe"), pid))
+        .find(|(exe, _)| !exe.is_empty() && !file_name(exe).contains("crashpad"))
+        .map(|(exe, pid)| (exe, link(pid, "cwd")))
         .unwrap_or_default()
+}
+
+/// Where a process's `exe` or `cwd` link points, empty when it cannot be read.
+fn link(pid: impl std::fmt::Display, what: &str) -> String {
+    fs::read_link(format!("/proc/{pid}/{what}"))
+        .ok()
+        .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
+        .unwrap_or_default()
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 /// Looks up each new process once, while it is still running.
@@ -230,19 +248,13 @@ fn read_processes(rows: &[(Key, Value)], found: &mut HashMap<u32, Process>) {
                 Some((tool @ ("npm" | "npx"), _)) => tool,
                 _ => name,
             };
-            let link = |what: &str| {
-                fs::read_link(format!("/proc/{}/{what}", key.tgid))
-                    .ok()
-                    .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
-                    .unwrap_or_default()
-            };
-            let program = link("exe");
+            let program = link(key.tgid, "exe");
             // Node calls its main thread "MainThread", which says nothing.
             let name = match Path::new(&program).file_name() {
                 Some(file) if name == "MainThread" => file.to_string_lossy().into_owned(),
                 _ => name.to_string(),
             };
-            found.insert(key.tgid, Process { name, folder: link("cwd"), program });
+            found.insert(key.tgid, Process { name, folder: link(key.tgid, "cwd"), program });
         }
     }
 }

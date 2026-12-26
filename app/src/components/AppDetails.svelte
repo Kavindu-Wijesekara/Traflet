@@ -8,12 +8,34 @@
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
 
-  let { name, icon, details, onclose }: {
+  let { name, icon, details, onclose, onrenamed, onchanged }: {
     name: string;
     icon: string | null;
     details: Details | null;
     onclose: () => void;
+    /** The app has a new name, or none when a renaming was undone. */
+    onrenamed: (name: string | null) => void;
+    onchanged: () => void;
   } = $props();
+
+  let renaming = $state(false);
+  let newName = $state('');
+  let failure = $state('');
+  async function run(work: () => Promise<void>, then: () => void) {
+    failure = '';
+    try {
+      await work();
+      then();
+    } catch (e) {
+      failure = `Could not save: ${e}`;
+    }
+  }
+  function rename(e: SubmitEvent) {
+    e.preventDefault();
+    const to = newName.trim();
+    renaming = false;
+    if (to && to !== name) run(() => api.rename(name, to), () => onrenamed(to));
+  }
 
   const peakBytes = $derived(Math.max(1, ...(details?.hours ?? []).map((h) => h.rx + h.tx)));
   // Looked up once each: it starts a program.
@@ -44,6 +66,27 @@
       {#if details.first_day && details.last_day}
         <p class="quiet">First seen {mediumDay(details.first_day)}, last seen {mediumDay(details.last_day)}.</p>
       {/if}
+
+      <div class="actions">
+        {#if renaming}
+          <form onsubmit={rename}>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input aria-label="New name" maxlength="60" autofocus bind:value={newName} onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); renaming = false; } }} />
+            <button class="btn solid">Save</button>
+          </form>
+          <p class="quiet">Use another entry's name to combine the two.</p>
+        {:else}
+          <button class="btn" onclick={() => { newName = name; renaming = true; }}>Rename</button>
+          {#if details.fresh}
+            <button class="btn" onclick={() => run(() => api.setKnown(name, true), onchanged)}>Mark as known</button>
+          {/if}
+          <button class="btn" onclick={() => run(() => api.setHidden(name, !details.hidden), onchanged)}>{details.hidden ? 'Show in lists' : 'Hide from lists'}</button>
+        {/if}
+      </div>
+      {#if details.renamed_from.length}
+        <p class="quiet">Includes: {details.renamed_from.join(', ')}. <button class="link" onclick={() => run(() => api.rename(name, ''), () => onrenamed(null))}>Undo renaming</button></p>
+      {/if}
+      {#if failure}<p role="alert">{failure}</p>{/if}
 
       {#if details.networks.length}
         <h3>Networks</h3>
@@ -89,6 +132,11 @@
   header { display: flex; align-items: center; gap: 10px; padding: 12px 20px 8px 12px; }
   h2 { min-width: 0; font: 700 17px/1.3 var(--display); overflow-wrap: anywhere; }
   .body { flex: 1; overflow-y: auto; padding: 0 20px 20px 24px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+  .actions .btn:not(.solid) { background: var(--hover); }
+  form { display: flex; gap: 6px; width: 100%; }
+  input { flex: 1; min-width: 0; height: 34px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); user-select: text; }
+  .link { padding: 0; text-decoration: underline; }
   h3 { margin: 18px 0 6px; font: 700 14px/1.3 var(--display); }
   dl { margin: 0; }
   dl div, .top { display: flex; justify-content: space-between; gap: 12px; }

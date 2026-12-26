@@ -4,11 +4,18 @@
   import { prefs } from '../lib/prefs.svelte';
   import { view } from '../lib/shell.svelte';
   import { theme } from '../lib/theme.svelte';
-  import type { Live } from '../lib/types';
+  import type { Tick } from '../lib/types';
 
-  let { live }: { live: Live } = $props();
+  let { log, span, until, picked, onpick }: {
+    log: Tick[];
+    /** How much time the width shows. */
+    span: number;
+    /** Where a paused graph ends. Null while it scrolls. */
+    until: number | null;
+    picked: number | null;
+    onpick: (at: number) => void;
+  } = $props();
 
-  const SPAN = 300_000;
   // Drawn this far in the past, so the newest reading slides in instead of popping up.
   const DELAY = 2_600;
   // The graph moves about 3 pixels a second. Redrawing more often only costs CPU.
@@ -24,9 +31,9 @@
   let scale: { down: number; up: number } | null = null;
 
   const series = $derived.by(() => {
-    const now = Date.now();
-    const down = live.points.map((p): XY => ({ x: now - p.age_ms, y: p.down }));
-    const up = live.points.map((p): XY => ({ x: now - p.age_ms, y: p.up }));
+    const speed = (bytes: number, ms: number) => (bytes * 1000) / Math.max(1, ms);
+    const down = log.map((t): XY => ({ x: t.at_ms, y: speed(t.rx, t.dur_ms) }));
+    const up = log.map((t): XY => ({ x: t.at_ms, y: speed(t.tx, t.dur_ms) }));
     return {
       down, up,
       mDown: tangents(down),
@@ -62,8 +69,8 @@
     const k = height / (scale.down + scale.up);
     const base = scale.down * k;
     const edge = width - RIGHT;
-    const end = Date.now() - DELAY;
-    const perMs = edge / SPAN;
+    const end = until ?? Date.now() - DELAY;
+    const perMs = edge / span;
     const xOf = (time: number) => edge - (end - time) * perMs;
     const timeOf = (x: number) => end - (edge - x) / perMs;
 
@@ -148,6 +155,11 @@
     dot(edge, now.down, colors.down, 1);
     dot(edge, now.up, colors.up, -1);
 
+    if (picked !== null) {
+      ctx.fillStyle = colors.ink;
+      ctx.fillRect(Math.round(xOf(picked)) - 1, 0, 2, height);
+    }
+
     if (pointer !== null && series.down.length) {
       const wanted = timeOf(Math.min(pointer, edge));
       const near = series.down.reduce((best, p, i) => (Math.abs(p.x - wanted) < Math.abs(series.down[best].x - wanted) ? i : best), 0);
@@ -164,15 +176,23 @@
 
   $effect(() => {
     // Redraw at once on new data, size, colours or pointer; then keep scrolling.
-    void [series, colors, width, height, pointer, prefs.binary];
+    void [series, colors, width, height, pointer, prefs.binary, span, until, picked];
     // Nothing is drawn while the window is minimized or hidden.
     if (!view.shown) return;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     draw(still);
-    if (still) return;
+    if (still || until !== null) return;
     const timer = setInterval(() => { if (!document.hidden) draw(false); }, FRAME);
     return () => clearInterval(timer);
   });
+
+  // The time under the pointer, by the same mapping the drawing uses.
+  function pick(e: MouseEvent) {
+    const x = e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left;
+    const edge = width - RIGHT;
+    const end = until ?? Date.now() - DELAY;
+    onpick(end - (edge - Math.min(x, edge)) / (edge / span));
+  }
 
   function ago(ms: number) {
     const s = Math.round(ms / 1000);
@@ -185,8 +205,11 @@
   class="graph"
   bind:clientWidth={width}
   bind:clientHeight={height}
-  role="img"
-  aria-label="Network speed over the last 5 minutes. Download above the line, upload below."
+  role="button"
+  tabindex="0"
+  aria-label="Network speed. Download above the line, upload below. Click a moment to see which apps were using the network."
+  onclick={pick}
+  onkeydown={(e) => { if (e.key === 'Enter' && log.length) onpick(log[log.length - 1].at_ms); }}
   onpointermove={(e) => (pointer = e.clientX - e.currentTarget.getBoundingClientRect().left)}
   onpointerleave={() => (pointer = null)}
 >
@@ -201,7 +224,7 @@
 </div>
 
 <style>
-  .graph { position: relative; height: 100%; min-height: 0; overflow: hidden; }
+  .graph { cursor: crosshair; position: relative; height: 100%; min-height: 0; overflow: hidden; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; font-family: var(--text); }
   i { width: 12px; height: 3px; border-radius: 2px; }
 </style>

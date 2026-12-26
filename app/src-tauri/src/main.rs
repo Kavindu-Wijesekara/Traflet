@@ -5,37 +5,50 @@ mod about;
 mod files;
 mod frames;
 
-use traflet_core::{Core, Details, History, Live, NetworkTotal, Paths, Plan, Report, Settings};
+use traflet_core::{AppTotal, Core, Details, Filter, History, Live, NetworkTotal, Paths, Plan, Report, Settings, Tick};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
 // `(async)` keeps file and database reads off the window's own thread.
 
 #[tauri::command(async)]
-fn get_report(core: State<'_, Core>, from: String, to: String, network: Option<String>) -> Report {
-    core.report_on(&from, &to, network.as_deref(), since_epoch().as_secs())
+fn get_report(core: State<'_, Core>, from: String, to: String, filter: Filter) -> Report {
+    core.report_on(&from, &to, &filter, since_epoch().as_secs())
 }
 
 #[tauri::command(async)]
-fn get_app_history(
-    core: State<'_, Core>,
-    name: String,
-    from: String,
-    to: String,
-    network: Option<String>,
-) -> Result<History, String> {
-    core.app_history_on(&name, &from, &to, network.as_deref())
+fn get_app_history(core: State<'_, Core>, name: String, from: String, to: String, filter: Filter) -> Result<History, String> {
+    core.app_history_on(&name, &from, &to, &filter)
 }
 
 #[tauri::command(async)]
-fn get_app_details(
-    core: State<'_, Core>,
-    name: String,
-    from: String,
-    to: String,
-    network: Option<String>,
-) -> Result<Details, String> {
-    core.app_details(&name, &from, &to, network.as_deref())
+fn get_app_details(core: State<'_, Core>, name: String, from: String, to: String, filter: Filter) -> Result<Details, String> {
+    core.app_details(&name, &from, &to, &filter)
+}
+
+#[tauri::command(async)]
+fn get_hour_apps(core: State<'_, Core>, day: String, hour: u8, filter: Filter) -> Result<Vec<AppTotal>, String> {
+    core.hour_apps(&day, hour, &filter)
+}
+
+#[tauri::command(async)]
+fn get_ticks(core: State<'_, Core>, since: u64) -> Vec<Tick> {
+    core.ticks(since)
+}
+
+#[tauri::command(async)]
+fn rename_app(core: State<'_, Core>, name: String, to: String) -> Result<(), String> {
+    core.rename(&name, &to)
+}
+
+#[tauri::command(async)]
+fn set_known(core: State<'_, Core>, name: String, known: bool) -> Result<(), String> {
+    core.set_known(&name, known)
+}
+
+#[tauri::command(async)]
+fn set_hidden(core: State<'_, Core>, name: String, hidden: bool) -> Result<(), String> {
+    core.set_hidden(&name, hidden)
 }
 
 #[tauri::command(async)]
@@ -69,8 +82,8 @@ fn save_settings(core: State<'_, Core>, settings: Settings) -> Result<(), String
 }
 
 #[tauri::command(async)]
-fn get_plan(core: State<'_, Core>) -> Result<Plan, String> {
-    core.plan(&chrono::Local::now().format("%Y-%m-%d").to_string())
+fn get_plans(core: State<'_, Core>) -> Result<Vec<Plan>, String> {
+    core.plans(&chrono::Local::now().format("%Y-%m-%d").to_string())
 }
 
 #[tauri::command(async)]
@@ -79,14 +92,14 @@ fn export_csv(
     core: State<'_, Core>,
     from: String,
     to: String,
-    network: Option<String>,
+    filter: Filter,
 ) -> Result<String, String> {
     let paths = app.path();
     let dir = paths
         .download_dir()
         .or_else(|_| paths.home_dir().map(|h| h.join("Downloads")))
         .map_err(|e| e.to_string())?;
-    let text = core.export_csv_on(&from, &to, network.as_deref())?;
+    let text = core.export_csv_on(&from, &to, &filter)?;
     Ok(files::save_csv(&dir, &from, &to, &text)?.display().to_string())
 }
 
@@ -124,10 +137,15 @@ fn main() {
             get_networks,
             get_known_networks,
             describe,
+            get_hour_apps,
+            get_ticks,
+            rename_app,
+            set_known,
+            set_hidden,
             get_live,
             get_settings,
             save_settings,
-            get_plan,
+            get_plans,
             export_csv,
             get_icon,
             frames::window_shown

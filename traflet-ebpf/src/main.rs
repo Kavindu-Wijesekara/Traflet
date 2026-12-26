@@ -10,7 +10,7 @@ use aya_ebpf::{
     maps::{LruHashMap, LruPerCpuHashMap},
     programs::{SkBuffContext, SockContext},
 };
-use traflet_common::{Key, PRIVATE_PEER, Value};
+use traflet_common::{Key, PRIVATE_PEER, Value, local_v4, local_v6};
 
 #[map]
 static COUNTERS: LruPerCpuHashMap<Key, Value> = LruPerCpuHashMap::with_max_entries(10240, 0);
@@ -71,7 +71,7 @@ fn count(ctx: &SkBuffContext, incoming: bool) {
     }
 }
 
-/// Whether the other end has a private, link-local or loopback address.
+/// Whether the other end has a local address.
 /// The data seen by these programs starts at the IP header.
 fn private_peer(ctx: &SkBuffContext, incoming: bool) -> bool {
     let Ok(first) = ctx.load::<u8>(0) else { return false };
@@ -79,13 +79,12 @@ fn private_peer(ctx: &SkBuffContext, incoming: bool) -> bool {
         4 => {
             let at = if incoming { 12 } else { 16 };
             let Ok([a, b, _, _]) = ctx.load::<[u8; 4]>(at) else { return false };
-            matches!((a, b), (10, _) | (127, _) | (192, 168) | (169, 254) | (172, 16..=31))
+            local_v4(a, b)
         }
         6 => {
             let at = if incoming { 8 } else { 24 };
             let Ok([a, b]) = ctx.load::<[u8; 2]>(at) else { return false };
-            // fc00::/7 and fe80::/10
-            a & 0xfe == 0xfc || (a == 0xfe && b & 0xc0 == 0x80)
+            local_v6(a, b)
         }
         _ => false,
     }

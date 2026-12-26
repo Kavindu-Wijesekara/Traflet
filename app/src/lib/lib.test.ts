@@ -43,7 +43,7 @@ describe('dates', () => {
 
 describe('forecast', () => {
   const plan = (used: number, projected: number): Plan => ({
-    limit_bytes: 100e9, used, projected, period_start: '2026-12-01', period_end: '2026-12-31',
+    network: null, limit_bytes: 100e9, used, projected, period_start: '2026-12-01', period_end: '2026-12-31',
   });
   it('covers within, heading over, and over', () => {
     expect(forecast(plan(40e9, 50e9), '2026-12-26')).toMatchObject({ level: 'ok', text: 'On pace for 50.0 GB by 31 Dec.', allowance: '10.0 GB a day keeps you within it.' });

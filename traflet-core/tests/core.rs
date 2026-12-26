@@ -56,7 +56,7 @@ fn day(day: &str, rx: u64, tx: u64) -> DayTotal {
 }
 
 fn app(name: &str, icon: Option<&str>, rx: u64, tx: u64) -> AppTotal {
-    AppTotal { name: name.into(), icon: icon.map(Into::into), rx, tx }
+    AppTotal { name: name.into(), icon: icon.map(Into::into), rx, tx, fresh: false, hidden: false }
 }
 
 #[test]
@@ -170,8 +170,8 @@ fn settings_default_clamp_and_round_trip() {
     let (dir, core) = empty();
     let default = Settings::default();
     assert_eq!(core.settings(), default);
-    core.save_settings(&Settings { limit_bytes: Some(5_000), reset_day: 31, ..Settings::default() }).unwrap();
-    assert_eq!(core.settings(), Settings { limit_bytes: Some(5_000), reset_day: 28, ..Settings::default() });
+    core.save_settings(&Settings { limit_bytes: Some(5_000), reset_day: 40, ..Settings::default() }).unwrap();
+    assert_eq!(core.settings(), Settings { limit_bytes: Some(5_000), reset_day: 31, ..Settings::default() });
     let file = paths(&dir).settings;
     std::fs::write(&file, r#"{"reset_day":0}"#).unwrap();
     assert_eq!(core.settings(), default);
@@ -186,7 +186,7 @@ fn a_plan_runs_from_the_reset_day() {
     let (dir, core) = filled();
     core.save_settings(&Settings { limit_bytes: Some(10_000), reset_day: 24, ..Settings::default() }).unwrap();
     // 24th to the 26th: 3 of 31 days, 143 bytes.
-    assert_eq!(core.plan("2026-12-26").unwrap(), Plan {
+    assert_eq!(core.plan("2026-12-26").unwrap(), Plan { network: None,
         limit_bytes: Some(10_000),
         used: 143,
         period_start: "2026-12-24".into(),

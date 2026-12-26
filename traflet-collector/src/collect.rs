@@ -13,6 +13,9 @@ pub struct Group {
     pub program: String,
     /// The group's processes are in their own network namespace.
     pub own_netns: bool,
+    /// Executable and working folder of its first process.
+    pub main_program: String,
+    pub main_folder: String,
 }
 
 /// What was read about a process while it ran.
@@ -71,11 +74,19 @@ pub fn samples(
             // default network.
             let card = (iface == Iface::Physical && !(group.own_netns && app == "containers")).then_some(key.ifindex);
             let unit = if LUMPED.contains(&app.as_str()) { group.path.rsplit('/').next().unwrap_or("") } else { "" };
+            // A socket opened before the service started has no known creator.
+            // The group's main process is the best answer for those only.
+            let (program, folder) = match process {
+                Some(p) => (p.program.clone(), p.folder.clone()),
+                None if key.tgid == 0 => (group.main_program.clone(), group.main_folder.clone()),
+                None => Default::default(),
+            };
             let origin = Origin {
                 network: networks.name(card),
-                program: process.map_or_else(String::new, |p| p.program.clone()),
-                folder: process.map_or_else(String::new, |p| p.folder.clone()),
+                program,
+                folder,
                 unit: unit.into(),
+                local: key.flags & PRIVATE_PEER != 0,
             };
             Sample {
                 key,
@@ -203,5 +214,28 @@ mod tests {
         assert_eq!(got[1].origin.program, "/usr/bin/node");
         assert_eq!(got[1].origin.folder, "/srv/shop");
         assert_eq!(got[1].origin.unit, "");
+    }
+
+    #[test]
+    fn a_private_peer_makes_traffic_local() {
+        let got = samples(&[row(1, 2, 0), row(1, 2, PRIVATE_PEER)], &HashMap::new(), &HashMap::new(), &HashMap::new(), &Networks::default());
+        assert_eq!((got[0].origin.local, got[1].origin.local), (false, true));
+    }
+
+    #[test]
+    fn a_socket_older_than_the_service_takes_the_groups_main_process() {
+        let group = Group {
+            path: "/system.slice/avahi-daemon.service".into(),
+            main_program: "/usr/sbin/avahi-daemon".into(),
+            main_folder: "/".into(),
+            ..Group::default()
+        };
+        let groups = [(1, group)].into();
+        let mut exited = row(1, 2, 0);
+        exited.0.tgid = 77;
+        let got = samples(&[row(1, 2, 0), exited], &groups, &HashMap::new(), &HashMap::new(), &Networks::default());
+        assert_eq!((got[0].origin.program.as_str(), got[0].origin.folder.as_str()), ("/usr/sbin/avahi-daemon", "/"));
+        // A known creator that has exited is not guessed at.
+        assert_eq!(got[1].origin.program, "");
     }
 }

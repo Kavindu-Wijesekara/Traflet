@@ -43,6 +43,18 @@ impl Store {
                  tx_bytes INTEGER NOT NULL,
                  PRIMARY KEY (day, hour, app, network, program, folder, unit)
              );
+             CREATE TABLE IF NOT EXISTS usage_local (
+                 day TEXT NOT NULL,
+                 hour INTEGER NOT NULL,
+                 app TEXT NOT NULL,
+                 network TEXT NOT NULL,
+                 program TEXT NOT NULL,
+                 folder TEXT NOT NULL,
+                 unit TEXT NOT NULL,
+                 rx_bytes INTEGER NOT NULL,
+                 tx_bytes INTEGER NOT NULL,
+                 PRIMARY KEY (day, hour, app, network, program, folder, unit)
+             );
              CREATE TABLE IF NOT EXISTS heartbeat (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
                  ts INTEGER NOT NULL
@@ -69,14 +81,20 @@ impl Store {
                  tx_bytes = tx_bytes + excluded.tx_bytes",
             params![day, hour, app, rx as i64, tx as i64],
         )?;
-        change.execute(
-            "INSERT INTO usage_detail (day, hour, app, network, program, folder, unit, rx_bytes, tx_bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT (day, hour, app, network, program, folder, unit) DO UPDATE SET
-                 rx_bytes = rx_bytes + excluded.rx_bytes,
-                 tx_bytes = tx_bytes + excluded.tx_bytes",
-            params![day, hour, app, from.network, from.program, from.folder, from.unit, rx as i64, tx as i64],
-        )?;
+        // The local part has a table of its own with the same shape.
+        let tables: &[&str] = if from.local { &["usage_detail", "usage_local"] } else { &["usage_detail"] };
+        for table in tables {
+            change.execute(
+                &format!(
+                    "INSERT INTO {table} (day, hour, app, network, program, folder, unit, rx_bytes, tx_bytes)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT (day, hour, app, network, program, folder, unit) DO UPDATE SET
+                         rx_bytes = rx_bytes + excluded.rx_bytes,
+                         tx_bytes = tx_bytes + excluded.tx_bytes"
+                ),
+                params![day, hour, app, from.network, from.program, from.folder, from.unit, rx as i64, tx as i64],
+            )?;
+        }
         change.commit()
     }
 
@@ -192,7 +210,7 @@ mod tests {
     fn details_are_kept_by_network_program_and_folder() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("u.db")).unwrap();
-        let shop = Origin { network: "Office".into(), program: "/usr/bin/node".into(), folder: "/srv/shop".into(), unit: String::new() };
+        let shop = Origin { network: "Office".into(), program: "/usr/bin/node".into(), folder: "/srv/shop".into(), unit: String::new(), local: false };
         let home = Origin { network: "Home".into(), ..shop.clone() };
         store.add("2026-12-26", 9, "node", &shop, 10, 1).unwrap();
         store.add("2026-12-26", 9, "node", &shop, 5, 1).unwrap();
@@ -205,5 +223,19 @@ mod tests {
             .collect();
         assert_eq!(got, [("Home".into(), "/srv/shop".into(), 3, 0), ("Office".into(), "/srv/shop".into(), 15, 2)]);
         assert_eq!(rows(&store.conn), [("2026-12-26".into(), "node".into(), 18, 2)]);
+    }
+
+    #[test]
+    fn local_traffic_is_also_kept_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("u.db")).unwrap();
+        let away = Origin { network: "Office".into(), ..Origin::default() };
+        let near = Origin { local: true, ..away.clone() };
+        store.add("2026-12-26", 9, "firefox", &away, 10, 1).unwrap();
+        store.add("2026-12-26", 9, "firefox", &near, 500, 2).unwrap();
+        let sum = |table: &str| -> i64 {
+            store.conn.query_row(&format!("SELECT sum(rx_bytes) FROM {table}"), [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((sum("usage"), sum("usage_detail"), sum("usage_local")), (510, 510, 500));
     }
 }

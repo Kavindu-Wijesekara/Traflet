@@ -43,6 +43,11 @@ and Node:
 
 - Totals read a little below a network card's own counter.
 - A program that ends within about 2 seconds may have no path or folder.
+- "Local" means a private, link-local, multicast or broadcast address at the
+  other end. Traffic from before this was recorded counts as internet. The
+  monthly limit counts internet traffic only.
+- A limit can be set for one network (by its label) or for all of them. A single
+  network's limit counts only what was recorded on it.
 - Wired networks are told apart only by their connection name.
 - Virtual machine traffic is not counted. Containers appear as one row.
 - Nothing is counted while the service is stopped.

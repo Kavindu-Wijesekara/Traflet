@@ -26,19 +26,24 @@ pub fn range(from: &str, to: &str) -> Result<Vec<String>, String> {
     Ok(from.iter_days().take(length as usize).map(text).collect())
 }
 
-/// First and last day of the billing period holding `today`. `reset_day` must
-/// be a day every month has.
+/// First and last day of the billing period holding `today`. In a month shorter
+/// than `reset_day` the period starts on its last day.
 pub fn period(today: NaiveDate, reset_day: u8) -> Result<(NaiveDate, NaiveDate), String> {
     let out_of_range = || format!("no billing period for {today}");
-    let this_month = today.with_day(reset_day.into()).ok_or_else(out_of_range)?;
-    let start = if this_month <= today {
-        this_month
-    } else {
-        this_month.checked_sub_months(Months::new(1)).ok_or_else(out_of_range)?
+    // The start day within the month `months` away from today's.
+    let start_in = |months: i32| {
+        let first = today.with_day(1)?;
+        let step = Months::new(months.unsigned_abs());
+        let first = if months < 0 { first.checked_sub_months(step)? } else { first.checked_add_months(step)? };
+        let last = first.checked_add_months(Months::new(1))?.pred_opt()?;
+        first.with_day(u32::from(reset_day).min(last.day()))
     };
-    let end = start
-        .checked_add_months(Months::new(1))
-        .and_then(|next| next.pred_opt())
-        .ok_or_else(out_of_range)?;
+    let this_month = start_in(0).ok_or_else(out_of_range)?;
+    let (start, next) = if this_month <= today {
+        (this_month, start_in(1))
+    } else {
+        (start_in(-1).ok_or_else(out_of_range)?, Some(this_month))
+    };
+    let end = next.and_then(|n| n.pred_opt()).ok_or_else(out_of_range)?;
     Ok((start, end))
 }

@@ -46,7 +46,7 @@ describe('binary units', () => {
     prefs.binary = true;
     expect(peak([], [{ hour: 1, rx: 1, tx: 0 }, { hour: 9, rx: 4 * 1024 ** 2, tx: 0 }])).toContain('4.0 MiB');
     const G = 1024 ** 3;
-    const plan = { limit_bytes: 100 * G, used: 40 * G, projected: 50 * G, period_start: '2026-12-01', period_end: '2026-12-31' };
+    const plan = { network: null, limit_bytes: 100 * G, used: 40 * G, projected: 50 * G, period_start: '2026-12-01', period_end: '2026-12-31' };
     expect(forecast(plan, '2026-12-26')).toMatchObject({ text: 'On pace for 50.0 GiB by 31 Dec.', allowance: '10.0 GiB a day keeps you within it.' });
   });
 });

@@ -40,6 +40,10 @@ fn filled() -> (TempDir, Core) {
     (dir, core)
 }
 
+fn on(label: &str) -> Filter {
+    Filter { network: Some(label.into()), traffic: Traffic::All }
+}
+
 fn net(label: &str, rx: u64, tx: u64) -> NetworkTotal {
     NetworkTotal { label: label.into(), rx, tx }
 }
@@ -57,7 +61,7 @@ fn networks_are_listed_by_label_with_the_rest_not_recorded() {
 #[test]
 fn a_report_can_be_limited_to_one_label() {
     let (_dir, core) = filled();
-    let office = core.report_on("2026-12-26", "2026-12-26", Some("Office"), 1010);
+    let office = core.report_on("2026-12-26", "2026-12-26", &on("Office"), 1010);
     assert_eq!((office.rx, office.tx), (47, 4));
     assert_eq!(office.days, [DayTotal { day: "2026-12-26".into(), rx: 47, tx: 4 }]);
     assert_eq!((office.hours[9].rx, office.hours[14].rx), (40, 7));
@@ -67,7 +71,7 @@ fn a_report_can_be_limited_to_one_label() {
 #[test]
 fn usage_without_detail_is_what_is_left_over() {
     let (_dir, core) = filled();
-    let rest = core.report_on("2026-12-26", "2026-12-26", Some(NOT_RECORDED), 1010);
+    let rest = core.report_on("2026-12-26", "2026-12-26", &on(NOT_RECORDED), 1010);
     assert_eq!((rest.rx, rest.tx), (5, 1));
     assert_eq!((rest.hours[9].rx, rest.hours[14].rx), (5, 0));
     assert_eq!(rest.apps.len(), 1);
@@ -76,16 +80,16 @@ fn usage_without_detail_is_what_is_left_over() {
 #[test]
 fn one_apps_history_and_the_export_follow_the_filter() {
     let (_dir, core) = filled();
-    let history = core.app_history_on("node", "2026-12-25", "2026-12-26", Some("Home")).unwrap();
+    let history = core.app_history_on("node", "2026-12-25", "2026-12-26", &on("Home")).unwrap();
     assert_eq!(history.days.iter().map(|d| d.rx).collect::<Vec<_>>(), [0, 20]);
-    let csv = core.export_csv_on("2026-12-26", "2026-12-26", Some("Home")).unwrap();
+    let csv = core.export_csv_on("2026-12-26", "2026-12-26", &on("Home")).unwrap();
     assert_eq!(csv, "day,app,download_bytes,upload_bytes\n2026-12-26,node,20,1\n");
 }
 
 #[test]
 fn details_say_where_an_app_ran() {
     let (_dir, core) = filled();
-    let node = core.app_details("node", "2026-12-26", "2026-12-26", None).unwrap();
+    let node = core.app_details("node", "2026-12-26", "2026-12-26", &Filter::default()).unwrap();
     assert_eq!(node.networks, [net("Office", 40, 4), net("Home", 20, 1), net(NOT_RECORDED, 5, 1)]);
     assert_eq!(node.hours[9].rx, 65);
     let place = |folder: &str, rx, tx| Place {
@@ -98,7 +102,7 @@ fn details_say_where_an_app_ran() {
     assert_eq!(node.places, [place("/srv/shop", 40, 4), place("/srv/blog", 20, 1)]);
     assert_eq!((node.first_day.as_deref(), node.last_day.as_deref()), (Some("2026-12-25"), Some("2026-12-26")));
 
-    let system = core.app_details("System services", "2026-12-26", "2026-12-26", Some("Office")).unwrap();
+    let system = core.app_details("System services", "2026-12-26", "2026-12-26", &on("Office")).unwrap();
     assert_eq!(system.places[0].unit, "cups.service");
     assert_eq!(system.networks, [net("Office", 7, 0)]);
 }
@@ -109,7 +113,7 @@ fn a_database_from_before_has_nothing_recorded_by_network() {
     Connection::open(dir.path().join("usage.db")).unwrap().execute_batch("DROP TABLE usage_detail").unwrap();
     assert_eq!(core.networks("2026-12-26", "2026-12-26").unwrap(), [net(NOT_RECORDED, 72, 6)]);
     assert!(core.known_networks().unwrap().is_empty());
-    assert!(core.app_details("node", "2026-12-26", "2026-12-26", None).unwrap().places.is_empty());
+    assert!(core.app_details("node", "2026-12-26", "2026-12-26", &Filter::default()).unwrap().places.is_empty());
 }
 
 #[test]

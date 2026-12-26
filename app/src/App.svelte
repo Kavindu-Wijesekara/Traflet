@@ -8,15 +8,17 @@
   import Icon from './components/Icon.svelte';
   import LivePanel from './components/LivePanel.svelte';
   import Menu from './components/Menu.svelte';
+  import NowView from './components/NowView.svelte';
   import PlanMeter from './components/PlanMeter.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import { api } from './lib/api';
-  import { addDays, dayRange, iso, longDay, mediumDay, resolve, shortDay, type Range } from './lib/dates';
+  import { addDays, dayRange, hourSpan, iso, longDay, mediumDay, resolve, shortDay, type Range } from './lib/dates';
   import { bytes, parts } from './lib/format';
   import { shell, view } from './lib/shell.svelte';
+  import { merge } from './lib/livelog';
   import { ticker } from './lib/ticker';
-  import type { Details, History, Live, NetworkTotal, Plan, Report } from './lib/types';
+  import type { AppTotal, Details, Filter, History, Live, NetworkTotal, Plan, Report, Tick, Traffic } from './lib/types';
   import { peak, topApp } from './lib/words';
 
   const PRESETS = [
@@ -31,12 +33,18 @@
   let selected = $state<string | null>(null);
   // Null is every network.
   let network = $state<string | null>(null);
+  let traffic = $state<Traffic>('all');
+  let tab = $state<'history' | 'now'>('history');
+  // The hour whose apps are listed, on a single day.
+  let hour = $state<number | null>(null);
+  let hourApps = $state<AppTotal[]>([]);
+  let log = $state.raw<Tick[]>([]);
   let networks = $state<NetworkTotal[]>([]);
   let details = $state<Details | null>(null);
   let report = $state<Report | null>(null);
   let history = $state<History | null>(null);
   let live = $state<Live | null>(null);
-  let plan = $state<Plan | null>(null);
+  let plans = $state<Plan[]>([]);
   let failure = $state('');
   let loading = $state(false);
   let asTable = $state(false);
@@ -61,28 +69,34 @@
     : range.kind === 'day' ? `on ${longDay(range.day)}`
     : `from ${shortDay(span.from)} to today`,
   );
-  const where = $derived(network ? `, ${network}` : '');
+  const where = $derived(
+    (network ? `, ${network}` : '') + (traffic === 'all' ? '' : traffic === 'local' ? ', local only' : ', internet only'),
+  );
+  const filter = $derived<Filter>({ network, traffic });
   const remark = $derived(
     !report || !scope ? '' : [selected ? '' : topApp(report), peak(scope.days, scope.hours)].filter(Boolean).join(' '),
   );
   const selectedIcon = $derived(report?.apps.find((a) => a.name === selected)?.icon ?? null);
+  const hourShown = $derived(single ? hour : null);
 
   // Only the newest answer counts when several are on their way.
   let asked = 0;
-  async function load(from: string, to: string, name: string | null, on: string | null) {
+  async function load(from: string, to: string, name: string | null, on: Filter, at: number | null) {
     const ticket = ++asked;
     try {
-      const [r, h, d, n] = await Promise.all([
+      const [r, h, d, n, a] = await Promise.all([
         api.getReport(from, to, on),
         name ? api.getAppHistory(name, from, to, on) : null,
         name ? api.getAppDetails(name, from, to, on) : null,
         api.getNetworks(from, to),
+        at === null ? [] : api.getHourApps(from, at, on),
       ]);
       if (ticket !== asked) return;
       report = r;
       history = h;
       details = d;
       networks = n;
+      hourApps = a;
       failure = r.collector === 'error' ? (r.error ?? 'Unknown error') : '';
     } catch (e) {
       if (ticket === asked) failure = String(e);
@@ -90,20 +104,43 @@
       if (ticket === asked) loading = false;
     }
   }
-  const loadPlan = () => api.getPlan().then((p) => (plan = p), () => (plan = null));
+  const reload = () => load(span.from, span.to, selected, filter, hourShown);
+  const loadPlan = () => api.getPlans().then((p) => (plans = p), () => (plans = []));
 
   $effect(() => {
     loading = true;
-    load(span.from, span.to, selected, network);
+    reload();
   });
 
-  const getLive = () => api.getLive().then((l) => (live = l), () => (live = null));
+  // Another period or filter starts without an hour picked.
+  $effect(() => {
+    void [span.from, span.to];
+    hour = null;
+  });
+
+  let following = false;
+  async function getTicks() {
+    if (following) return;
+    following = true;
+    try {
+      const more = await api.getTicks(log.at(-1)?.at_ms ?? 0);
+      log = merge(log, more);
+    } catch {
+      // Tried again on the next beat.
+    } finally {
+      following = false;
+    }
+  }
+  const getLive = () => {
+    getTicks();
+    return api.getLive().then((l) => (live = l), () => (live = null));
+  };
   const beat = ticker(shell.shown, {
     shown: (visible) => (view.shown = visible),
     second: getLive,
     five: () => {
       today = iso(new Date());
-      load(span.from, span.to, selected, network);
+      reload();
       loadPlan();
     },
   });
@@ -118,7 +155,7 @@
   let toastTimer: ReturnType<typeof setTimeout>;
   async function save() {
     try {
-      toast = `Saved to ${await api.exportCsv(span.from, span.to, network)}`;
+      toast = `Saved to ${await api.exportCsv(span.from, span.to, filter)}`;
     } catch (e) {
       toast = `Could not save the file: ${e}`;
     }
@@ -138,9 +175,12 @@
 <svelte:document onvisibilitychange={() => beat()} />
 
 <div class="window">
-  <TitleBar onsettings={() => (editing = true)} />
+  <TitleBar onsettings={() => (editing = true)} {tab} ontab={(t) => (tab = t)} />
   <!-- The title bar stays usable while the settings are open. -->
   <div class="content" inert={editing}>
+  {#if tab === 'now'}
+    <NowView {live} {log} collector={report?.collector ?? null} onapp={(name) => { selected = name; hour = null; tab = 'history'; }} />
+  {:else}
   <LivePanel {live} collector={report?.collector ?? null} />
 
   {#if failure}
@@ -167,10 +207,21 @@
                 <Icon name="calendar" />{range.kind === 'day' ? shortDay(range.day) : 'Pick a day'}
               </button>
               {#if picking}
-                <Calendar day={span.to} {today} {network} onclose={() => (picking = false)} onpick={(d) => { range = dayRange(d, today); picking = false; }} />
+                <Calendar day={span.to} {today} {filter} onclose={() => (picking = false)} onpick={(d) => { range = dayRange(d, today); picking = false; }} />
               {/if}
             </div>
           </div>
+          <div class="filters">
+          <Menu
+            label="Traffic"
+            value={traffic}
+            options={[
+              { value: 'all', label: 'All traffic' },
+              { value: 'internet', label: 'Internet' },
+              { value: 'local', label: 'Local' },
+            ]}
+            onpick={(t) => (traffic = t as Traffic)}
+          />
           {#if networks.length || network}
             <Menu
               label="Network"
@@ -184,6 +235,7 @@
             />
           {/if}
           <button class="btn square" title="Save this period as CSV" aria-label="Save this period as CSV" onclick={save}><Icon name="save" /></button>
+          </div>
         </nav>
 
         <div class={['summary', { loading }]}>
@@ -223,24 +275,38 @@
           {:else if asTable}
             <HistoryTable days={scope.days} hours={scope.hours} />
           {:else}
-            <HistoryChart days={scope.days} hours={scope.hours} {today} onday={(d) => (range = dayRange(d, today))} />
+            <HistoryChart days={scope.days} hours={scope.hours} {today} onday={(d) => (range = dayRange(d, today))} hour={hourShown} onhour={(h) => { hour = h; selected = null; }} />
           {/if}
         </div>
 
-        <PlanMeter {plan} {today} onedit={() => (editing = true)} />
+        <PlanMeter {plans} {network} {today} onedit={() => (editing = true)} />
       </div>
       {#if selected}
-        <AppDetails name={selected} icon={selectedIcon} details={history?.name === selected ? details : null} onclose={() => (selected = null)} />
+        <AppDetails
+          name={selected}
+          icon={selectedIcon}
+          details={history?.name === selected ? details : null}
+          onclose={() => (selected = null)}
+          onrenamed={(name) => { selected = name; reload(); }}
+          onchanged={reload}
+        />
       {:else}
-        <AppList apps={report.apps} {selected} onselect={(name) => (selected = name)} />
+        <AppList
+          apps={hourShown === null ? report.apps : hourApps}
+          {selected}
+          onselect={(name) => (selected = name)}
+          hourLabel={hourShown === null ? null : hourSpan(hourShown)}
+          onhourclose={() => (hour = null)}
+        />
       {/if}
     </main>
+  {/if}
   {/if}
   </div>
 </div>
 
 {#if editing}
-  <SettingsDialog onclose={() => (editing = false)} onsaved={() => { editing = false; network = null; loadPlan(); load(span.from, span.to, selected, null); }} />
+  <SettingsDialog onclose={() => (editing = false)} onsaved={() => { editing = false; network = null; loadPlan(); reload(); }} />
 {/if}
 <div class={['toast', { show: toast }]} role="status">{toast}</div>
 
@@ -252,6 +318,7 @@
   nav, .presets, .tools { display: flex; align-items: center; }
   nav { flex-wrap: wrap; gap: 6px; margin-left: -8px; }
   .presets { margin-right: auto; }
+  .filters { display: flex; align-items: center; gap: 6px; }
   .presets { gap: 2px; }
   .pick { position: relative; }
   .loading { opacity: 0.6; transition: opacity 150ms 120ms; }

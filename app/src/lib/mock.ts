@@ -1,7 +1,7 @@
 // Made-up data for running the page in a plain browser. Not in release builds.
 // ?state=empty | stopped | error | first-day   ?limit=60 (GB) | none
 import { addDays, daysBetween, iso } from './dates';
-import type { Api, AppTotal, DayTotal, History, HourTotal, Live, Plan, Report, Settings } from './types';
+import type { Api, AppTotal, DayTotal, Filter, HourTotal, Live, Plan, Report, Settings, Tick } from './types';
 
 const query = new URLSearchParams(location.search);
 const state = query.get('state');
@@ -80,7 +80,9 @@ function history(apps: typeof APPS, from: string, to: string): { days: DayTotal[
 function report(from: string, to: string): Report {
   const { days, hours } = history(APPS, from, to);
   const apps: AppTotal[] = APPS.map((a) => ({
-    name: a[0],
+    fresh: a[0] === 'npm' && !settings.known.includes(a[0]),
+    hidden: settings.hidden.includes(a[0]),
+    name: settings.aliases[a[0]] ?? a[0],
     icon: a[1],
     ...sum(span(from, to).map((d) => appDay(a, d))),
   }))
@@ -125,12 +127,37 @@ function live(): Live | null {
   };
 }
 
-let settings: Settings = { limit_bytes: limit === 'none' ? null : Number(limit) * 1e9, reset_day: 1, network_labels: {} };
+let settings: Settings = { limit_bytes: limit === 'none' ? null : Number(limit) * 1e9, reset_day: 1, network_labels: {}, limits: { Home: 40e9 }, aliases: {}, known: [], hidden: [] };
 
 // Made-up share of the traffic on each network.
 const SHARES: Record<string, number> = { Office: 0.7, Home: 0.3 };
 const scaled = <T extends { rx: number; tx: number }>(items: T[], by: number): T[] =>
   items.map((i) => ({ ...i, rx: Math.round(i.rx * by), tx: Math.round(i.tx * by) }));
+
+function share(filter: Filter): number {
+  const network = filter.network ? (SHARES[filter.network] ?? 0) : 1;
+  return network * (filter.traffic === 'local' ? 0.2 : filter.traffic === 'internet' ? 0.8 : 1);
+}
+
+function ticks(since: number): Tick[] {
+  if (state === 'empty' || state === 'stopped') return [];
+  const last = Math.floor(Date.now() / 2000);
+  const shares = [0.71, 0.2, 0.06, 0.03];
+  return Array.from({ length: 150 }, (_, i) => last - 149 + i)
+    .filter((tick) => tick * 2000 > since)
+    .map((tick) => {
+      const { down, up } = speedAt(tick);
+      const apps = ['Helium', 'Spotify', 'Nextcloud', 'claude'].map((name, i) => ({
+        name,
+        icon: APPS.find((a) => a[0] === name)![1],
+        rx: Math.round(down * 2 * shares[(i + (tick % 40 > 30 ? 1 : 0)) % 4]),
+        tx: Math.round(up * 2 * shares[(i + 2) % 4]),
+      }));
+      return { at_ms: tick * 2000, dur_ms: 2000, ...sum(apps), apps };
+    });
+}
+
+const scaledPlan = (p: Plan, by: number): Plan[] => [{ ...p, used: Math.round(p.used * by), projected: Math.round(p.projected * by) }];
 
 function plan(): Plan {
   const now = today();
@@ -144,6 +171,7 @@ function plan(): Plan {
   const used = report(start, now);
   const total = used.rx + used.tx;
   return {
+    network: null,
     limit_bytes: settings.limit_bytes,
     used: total,
     period_start: start,
@@ -155,23 +183,23 @@ function plan(): Plan {
 const later = <T>(value: T, ms = 30) => new Promise<T>((done) => setTimeout(() => done(value), ms));
 
 export const mock: Api = {
-  getReport: (from, to, network) => {
+  getReport: (from, to, filter) => {
     const r = report(from, to);
-    if (!network) return later(r);
-    const by = SHARES[network] ?? 0;
+    const by = share(filter);
+    if (by === 1) return later(r);
     const [total] = scaled([r], by);
     return later({ ...total, days: scaled(r.days, by), hours: scaled(r.hours, by), apps: scaled(r.apps, by) });
   },
-  getAppHistory: (name, from, to, network) => {
-    const h: History = { name, ...history(APPS.filter((a) => a[0] === name), from, to) };
-    const by = network ? (SHARES[network] ?? 0) : 1;
+  getAppHistory: (name, from, to, filter) => {
+    const h = history(APPS.filter((a) => a[0] === name), from, to);
+    const by = share(filter);
     return later({ name, days: scaled(h.days, by), hours: scaled(h.hours, by) });
   },
-  getAppDetails: (name, from, to, network) => {
+  getAppDetails: (name, from, to, filter) => {
     const h = history(APPS.filter((a) => a[0] === name), from, to);
     const total = sum(h.days);
     const networks = Object.entries(SHARES)
-      .filter(([label]) => !network || label === network)
+      .filter(([label]) => !filter.network || label === filter.network)
       .map(([label, by]) => scaled([{ label, ...total }], by)[0]);
     const place = (program: string, folder: string, unit: string, by: number) =>
       scaled([{ program, folder, unit, ...total }], by)[0];
@@ -187,7 +215,30 @@ export const mock: Api = {
             ],
       first_day: addDays(today(), -12),
       last_day: today(),
+      renamed_from: Object.keys(settings.aliases).filter((old) => settings.aliases[old] === name),
+      fresh: name === 'npm' && !settings.known.includes(name),
+      hidden: settings.hidden.includes(name),
     });
+  },
+  getHourApps: (day, hour, filter) =>
+    later(
+      scaled(
+        APPS.map((a) => ({ name: a[0], icon: a[1], fresh: false, hidden: false, ...hourUse(a, day, hour) }))
+          .filter((a) => a.rx + a.tx > 0)
+          .sort((a, b) => b.rx + b.tx - a.rx - a.tx),
+        share(filter),
+      ),
+    ),
+  getTicks: (since) => later(ticks(since), 5),
+  rename: async (name, to) => {
+    for (const old of Object.keys(settings.aliases)) if (settings.aliases[old] === name) delete settings.aliases[old];
+    if (to) settings.aliases[name] = to;
+  },
+  setKnown: async (name, known) => {
+    settings.known = known ? [...settings.known, name] : settings.known.filter((n) => n !== name);
+  },
+  setHidden: async (name, hidden) => {
+    settings.hidden = hidden ? [...settings.hidden, name] : settings.hidden.filter((n) => n !== name);
   },
   getNetworks: (from, to) => {
     const total = sum(history(APPS, from, to).days);
@@ -201,7 +252,14 @@ export const mock: Api = {
   saveSettings: async (s) => {
     settings = { ...s };
   },
-  getPlan: () => later(plan()),
+  getPlans: () => {
+    const all = plan();
+    const each = Object.entries(settings.limits).map(([network, limit_bytes]) => {
+      const [p] = scaledPlan(all, SHARES[network] ?? 0);
+      return { ...p, network, limit_bytes };
+    });
+    return later([...(all.limit_bytes || !each.length ? [all] : []), ...each]);
+  },
   exportCsv: (from, to) => later(`~/Downloads/traflet-${from}-to-${to}.csv`, 200),
   getIcon: (color) =>
     later(

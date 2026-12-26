@@ -50,6 +50,13 @@ pub fn first_day(conn: &Connection) -> Result<Option<String>> {
     conn.query_row("SELECT MIN(day) FROM usage", [], |r| r.get(0))
 }
 
+pub fn first_detail_day(conn: &Connection) -> Result<Option<String>> {
+    if !has_table(conn, "usage_detail")? {
+        return Ok(None);
+    }
+    conn.query_row("SELECT MIN(day) FROM usage_detail", [], |r| r.get(0))
+}
+
 /// Every hour in the range, with its day.
 pub fn hourly(conn: &Connection, from: &str, to: &str) -> Result<Vec<Usage<(String, u8)>>> {
     if !has_table(conn, "usage_hourly")? {
@@ -62,15 +69,16 @@ pub fn hourly(conn: &Connection, from: &str, to: &str) -> Result<Vec<Usage<(Stri
         .collect()
 }
 
-/// Empty for a database from before networks were recorded.
-pub fn details(conn: &Connection, from: &str, to: &str) -> Result<Vec<Detail>> {
-    if !has_table(conn, "usage_detail")? {
+/// Rows of `usage_detail` or `usage_local`. Empty for a database from before
+/// the table existed.
+pub fn details(conn: &Connection, table: &str, from: &str, to: &str) -> Result<Vec<Detail>> {
+    if !has_table(conn, table)? {
         return Ok(Vec::new());
     }
-    conn.prepare(
+    conn.prepare(&format!(
         "SELECT day, hour, app, network, program, folder, unit, rx_bytes, tx_bytes
-         FROM usage_detail WHERE day BETWEEN ?1 AND ?2",
-    )?
+         FROM {table} WHERE day BETWEEN ?1 AND ?2"
+    ))?
     .query_map(params![from, to], |r| {
         Ok(Detail {
             day: r.get(0)?,

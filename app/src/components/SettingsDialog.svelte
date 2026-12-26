@@ -12,8 +12,17 @@
   let limit = $state<number | null>(null);
   let resetDay = $state<number | null>(1);
   let ready = $state(false);
+  const SECTIONS = [['limits', 'Limits'], ['networks', 'Networks'], ['appearance', 'Appearance']] as const;
+  let section = $state<(typeof SECTIONS)[number][0]>('limits');
   let networks = $state<string[]>([]);
   let labels = $state<Record<string, string>>({});
+  // Typed limits by network label.
+  let amounts = $state<Record<string, number | null>>({});
+  const labelOf = (name: string) => labels[name]?.trim() || name;
+  // The networks a limit can be set on, one for each label.
+  const places = $derived([...new Set([...networks.map(labelOf), ...Object.keys(amounts)])]);
+  // Saved back as read: this dialog does not edit them.
+  let loaded: Settings;
   let error = $state('');
   // The bytes behind the number in the limit field.
   let exact: number | null = null;
@@ -25,10 +34,31 @@
     onclose();
   }
 
+  // The bytes of each typed limit, keeping the saved figure when untouched.
+  const limits = () =>
+    Object.fromEntries(
+      Object.entries(amounts)
+        .map(([label, typed]) => [label, limitBytes(typed, loaded?.limits[label] ?? null)] as const)
+        .filter((entry): entry is [string, number] => entry[1] !== null),
+    );
+
   function units(binary: boolean) {
     exact = limitBytes(limit, exact);
+    const each = loaded ? limits() : {};
     setPrefs({ binary });
     limit = exact === null ? null : gigas(exact);
+    amounts = Object.fromEntries(Object.entries(each).map(([label, n]) => [label, gigas(n)]));
+  }
+
+  // A network given a new label takes its limit with it.
+  function relabel(name: string, to: string) {
+    const from = labelOf(name);
+    labels[name] = to;
+    const next = labelOf(name);
+    if (next !== from && amounts[from] != null && !networks.some((n) => labelOf(n) === from)) {
+      amounts[next] ??= amounts[from];
+      delete amounts[from];
+    }
   }
 
   $effect(() => {
@@ -40,6 +70,8 @@
         limit = exact ? gigas(exact) : null;
         resetDay = s.reset_day;
         labels = { ...s.network_labels };
+        loaded = s;
+        amounts = Object.fromEntries(Object.entries(s.limits).map(([label, n]) => [label, gigas(n)]));
         ready = true;
       },
       (e) => (error = `Could not read your settings: ${e}`),
@@ -59,8 +91,10 @@
       // Unread settings are left alone.
       if (ready) {
         await api.saveSettings({
+          ...loaded,
           limit_bytes: limitBytes(limit, exact),
-          reset_day: Math.min(28, Math.max(1, Math.round(resetDay ?? 1))),
+          limits: limits(),
+          reset_day: Math.min(31, Math.max(1, Math.round(resetDay ?? 1))),
           network_labels: $state.snapshot(labels),
         });
       }
@@ -75,31 +109,46 @@
 
 <div class="backdrop"></div>
 <dialog bind:this={dialog} onclose={close} aria-labelledby="settings-title">
-  <form onsubmit={save}>
+  <form onsubmit={save} novalidate>
     <h2 id="settings-title">Settings</h2>
-    <h3>Monthly limit</h3>
-    <p class="quiet">Traflet shows how much is left and when you are likely to run out. It never blocks anything.</p>
+    <div class="sections" role="tablist" aria-label="Settings sections">
+      {#each SECTIONS as [id, label] (id)}
+        <button type="button" class="btn" role="tab" aria-selected={section === id} onclick={() => (section = id)}>{label}</button>
+      {/each}
+    </div>
+
+    <!-- All stay in the form, so nothing typed is lost on switching. -->
+    <div role="tabpanel" aria-label="Limits" hidden={section !== 'limits'}>
+    <p class="quiet">Set one for each limited network and leave unlimited ones blank. Local network traffic is not counted, and nothing is ever blocked.</p>
+    {#each places as place (place)}
+      <label>
+        <span class="network">{place}</span>
+        <span class="field"><input type="number" min="0" step="any" placeholder="No limit" bind:value={() => amounts[place] ?? null, (v) => (amounts[place] = v)} disabled={!ready} /> {prefs.binary ? 'GiB' : 'GB'}</span>
+      </label>
+    {/each}
     <label>
-      <span>Data included each month</span>
+      <span>All networks together</span>
       <span class="field"><input type="number" min="0" step="any" placeholder="No limit" bind:value={limit} disabled={!ready} /> {prefs.binary ? 'GiB' : 'GB'}</span>
     </label>
     <label>
-      <span>Starts again on day <small class="quiet">1 to 28</small></span>
-      <span class="field"><input type="number" min="1" max="28" step="1" required bind:value={resetDay} disabled={!ready} /></span>
+      <span>Start again on day <small class="quiet">1 to 31, or the month's last</small></span>
+      <span class="field"><input type="number" min="1" max="31" step="1" bind:value={resetDay} disabled={!ready} /></span>
     </label>
-
-    {#if networks.length}
-      <h3>Networks</h3>
+    </div>
+    <div role="tabpanel" aria-label="Networks" hidden={section !== 'networks'}>
+      {#if networks.length}
       <p class="quiet">Give networks a label such as Office or Home. Networks with the same label are counted together.</p>
       {#each networks as name (name)}
         <label>
           <span class="network">{name}</span>
-          <span class="field"><input type="text" placeholder="No label" maxlength="30" bind:value={() => labels[name] ?? '', (v) => (labels[name] = v)} disabled={!ready} /></span>
+          <span class="field"><input type="text" placeholder="No label" maxlength="30" bind:value={() => labels[name] ?? '', (v) => relabel(name, v)} disabled={!ready} /></span>
         </label>
       {/each}
-    {/if}
-
-    <h3>Appearance</h3>
+      {:else}
+      <p class="quiet">Networks appear here once they have been used. You can then give them names such as Office or Home.</p>
+      {/if}
+    </div>
+    <div role="tabpanel" aria-label="Appearance" hidden={section !== 'appearance'}>
     <fieldset>
       <legend>Mode</legend>
       <div class="modes">
@@ -128,12 +177,9 @@
       <label class="choice"><input type="radio" name="units" checked={!prefs.binary} onchange={() => units(false)} /> Decimal <small class="quiet">KB, MB; 1000</small></label>
       <label class="choice"><input type="radio" name="units" checked={prefs.binary} onchange={() => units(true)} /> Binary <small class="quiet">KiB, MiB; 1024</small></label>
     </fieldset>
-    <label class="choice">
-      <input type="checkbox" checked={prefs.hideGraph} onchange={(e) => setPrefs({ hideGraph: e.currentTarget.checked })} /> Hide the live graph
-    </label>
+    </div>
     {#if error}<p role="alert">{error}</p>{/if}
     <footer>
-      {#if limit}<button type="button" class="btn" onclick={() => (limit = null)}>Remove limit</button>{/if}
       <span></span>
       <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
       <button class="btn solid" disabled={!ready && !error}>Save</button>
@@ -142,12 +188,15 @@
 </dialog>
 
 <style>
-  dialog { width: 420px; max-width: calc(100vw - 32px); padding: 24px; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: var(--lift); }
+  dialog { width: 440px; max-width: calc(100vw - 32px); padding: 24px; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: var(--lift); }
   /* Centred below the title bar. */
   dialog { position: fixed; inset: 40px 0 0; z-index: 31; height: fit-content; max-height: calc(100% - 64px); overflow: auto; }
   .backdrop { position: fixed; inset: 40px 0 0; z-index: 30; background: rgb(8 15 30 / 0.3); }
   h2 { font: 700 21px/1.3 var(--display); margin-bottom: 4px; }
-  h3 { margin: 18px 0 2px; font: 700 16px/1.3 var(--display); }
+  .sections { display: flex; gap: 4px; margin: 10px 0 4px; }
+  .sections .btn[aria-selected='true'] { background: var(--picked); font-weight: 600; }
+  /* Tall enough that switching sections does not make the window jump. */
+  [role='tabpanel'] { min-height: 380px; padding-top: 6px; }
   label { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; font-weight: 500; }
   fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
   legend { padding: 0; font-weight: 500; }

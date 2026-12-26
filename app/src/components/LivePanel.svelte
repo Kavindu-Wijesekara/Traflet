@@ -1,12 +1,16 @@
 <script lang="ts">
   import { bytes, parts } from '../lib/format';
-  import { prefs } from '../lib/prefs.svelte';
   import type { CollectorState, Live } from '../lib/types';
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
-  import LiveGraph from './LiveGraph.svelte';
+  import type { Snippet } from 'svelte';
 
-  let { live, collector }: { live: Live | null; collector: CollectorState | null } = $props();
+  let { live, collector, graph }: {
+    live: Live | null;
+    collector: CollectorState | null;
+    /** Without it, only the speeds are shown. */
+    graph?: Snippet;
+  } = $props();
 
   const START = 'sudo systemctl start traflet';
   const now = $derived(live?.points.at(-1));
@@ -24,7 +28,7 @@
   }
 </script>
 
-<section class={['live', { flat: live && prefs.hideGraph }]} aria-label="Live speed">
+<section class={['live', { flat: live && !graph, tall: graph }]} aria-label="Live speed">
   {#if live}
     <header>
       {#each [['down', 'Download', now?.down ?? 0], ['up', 'Upload', now?.up ?? 0]] as const as [dir, label, value]}
@@ -48,7 +52,7 @@
         </ul>
       </div>
     </header>
-    {#if !prefs.hideGraph}<div class="plot"><LiveGraph {live} /></div>{/if}
+    {#if graph}<div class="plot">{@render graph()}</div>{/if}
   {:else if off}
     <div class="message" role="status">
       <h1>{collector === 'never_ran' ? 'Traflet has not recorded anything yet' : 'Recording has stopped'}</h1>
@@ -106,5 +110,6 @@
     li:nth-child(n + 2) { display: none; }
     .value { font-size: 26px; }
   }
+  .live.tall { height: clamp(230px, 52vh, 440px); }
   .live.flat { height: auto; border-bottom: 1px solid var(--line); }
 </style>

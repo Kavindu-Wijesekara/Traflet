@@ -14,6 +14,8 @@
     restore: 'M3.5 6h6.5v6.5H3.5zM6 6V3.5h6.5V10H10',
     table: 'M2.5 3h11v10h-11zM2.5 6.5h11M2.5 9.7h11M7 3v10',
     alert: 'M8 2 14.5 13.5h-13ZM8 6.5v3.2M8 11.6v.1',
+    pause: 'M5.5 3.5v9M10.5 3.5v9',
+    play: 'M5 3.5v9l7.5-4.5Z',
   };
   let { name, size = 16, color = 'currentColor' }: { name: keyof typeof PATHS; size?: number; color?: string } = $props();
 </script>

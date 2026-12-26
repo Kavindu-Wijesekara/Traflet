@@ -5,38 +5,48 @@
   import { forecast } from '../lib/words';
   import Icon from './Icon.svelte';
 
-  let { plan, today, onedit }: { plan: Plan | null; today: string; onedit: () => void } = $props();
-  const outlook = $derived(plan && forecast(plan, today));
-  const limit = $derived(plan?.limit_bytes ?? 0);
-  // The bar is as long as the limit, or longer when the forecast passes it.
-  const full = $derived(plan ? Math.max(limit, plan.used, Math.min(plan.projected, limit * 1.35)) : 1);
+  let { plans, network, today, onedit }: {
+    plans: Plan[];
+    /** The network being looked at; null is all of them. */
+    network: string | null;
+    today: string;
+    onedit: () => void;
+  } = $props();
+  const limited = $derived(plans.filter((p) => p.limit_bytes && (network === null || p.network === network)));
 </script>
 
-<section aria-label="Monthly limit">
-  {#if plan && outlook}
-    <div class="row">
-      <span><strong>{bytes(plan.used)}</strong> of {tick(limit)} {plan.period_start.endsWith('-01') ? 'this month' : `since ${shortDay(plan.period_start)}`}</span>
-      <button class="link" onclick={onedit}>Change limit</button>
+<section aria-label="Monthly limits">
+  {#each limited as plan (plan.network)}
+    {const outlook = $derived(forecast(plan, today)!)}
+    {const limit = $derived(plan.limit_bytes!)}
+    <!-- The bar is as long as the limit, or longer when the forecast passes it. -->
+    {const full = $derived(Math.max(limit, plan.used, Math.min(plan.projected, limit * 1.35)))}
+    <div class="plan">
+      <div class="row">
+        <span><strong>{bytes(plan.used)}</strong> of {tick(limit)}{plan.network ? ` on ${plan.network}` : ''} {plan.period_start.endsWith('-01') ? 'this month' : `since ${shortDay(plan.period_start)}`}</span>
+        <button class="link" onclick={onedit}>Change limit</button>
+      </div>
+      <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.min(100, Math.round((plan.used / limit) * 100))} aria-label="{percent(plan.used, limit)} of the {plan.network ?? 'monthly'} limit used">
+        <div class="ahead" style:width="{Math.min(100, (plan.projected / full) * 100)}%"></div>
+        <div class="used {outlook.level}" style:width="{(plan.used / full) * 100}%"></div>
+        {#if full > limit}<div class="mark" style:left="{(limit / full) * 100}%"></div>{/if}
+      </div>
+      <p class="quiet">
+        {#if outlook.level !== 'ok'}<Icon name="alert" color={outlook.level === 'over' ? 'var(--critical)' : 'var(--ink)'} />{/if}
+        <span><b class={{ strong: outlook.level !== 'ok' }}>{outlook.text}</b> {outlook.allowance}</span>
+      </p>
     </div>
-    <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.min(100, Math.round((plan.used / limit) * 100))} aria-label="{percent(plan.used, limit)} of the monthly limit used">
-      <div class="ahead" style:width="{Math.min(100, (plan.projected / full) * 100)}%"></div>
-      <div class="used {outlook.level}" style:width="{(plan.used / full) * 100}%"></div>
-      {#if full > limit}<div class="mark" style:left="{(limit / full) * 100}%"></div>{/if}
-    </div>
-    <p class="quiet">
-      {#if outlook.level !== 'ok'}<Icon name="alert" color={outlook.level === 'over' ? 'var(--critical)' : 'var(--ink)'} />{/if}
-      <span><b class={{ strong: outlook.level !== 'ok' }}>{outlook.text}</b> {outlook.allowance}</span>
-    </p>
   {:else}
     <div class="row">
-      <span class="quiet">On a monthly data plan? Set your limit to see how long it will last.</span>
+      <span class="quiet">{network ? `No limit on ${network}.` : 'On a limited connection? Set a limit for that network.'}</span>
       <button class="link" onclick={onedit}>Set limit</button>
     </div>
-  {/if}
+  {/each}
 </section>
 
 <style>
-  section { padding-top: 14px; border-top: 1px solid var(--line); }
+  section { max-height: 170px; overflow-y: auto; padding-top: 14px; border-top: 1px solid var(--line); }
+  .plan + .plan { margin-top: 12px; }
   .row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
   strong { font: 700 17px var(--display); }
   .link { font-weight: 500; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }

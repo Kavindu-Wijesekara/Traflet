@@ -17,6 +17,29 @@ pub struct Feed {
     pub apps: Vec<(String, f64, f64)>,
 }
 
+/// One reading: when, how long it covers, and bytes by app key.
+pub struct Reading {
+    pub at_ms: u64,
+    pub dur_ms: u64,
+    pub apps: Vec<(String, u64, u64)>,
+}
+
+/// Readings taken after `since_ms`, oldest first.
+pub fn readings(text: &str, since_ms: u64) -> Vec<Reading> {
+    let mut found: BTreeMap<u64, Reading> = BTreeMap::new();
+    for line in text.lines() {
+        let Some((at, dur, app, rx, tx)) = fields(line) else { continue };
+        if at <= since_ms {
+            continue;
+        }
+        let reading = found.entry(at).or_insert_with(|| Reading { at_ms: at, dur_ms: dur, apps: Vec::new() });
+        if !app.is_empty() {
+            reading.apps.push((app.to_string(), rx, tx));
+        }
+    }
+    found.into_values().collect()
+}
+
 /// `None` when there is nothing recent. Damaged lines are skipped.
 pub fn parse(text: &str, now_ms: u64) -> Option<Feed> {
     // Reading time to (duration, down bytes, up bytes).

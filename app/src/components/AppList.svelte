@@ -4,16 +4,23 @@
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
 
-  let { apps, selected, onselect }: {
+  let { apps, selected, onselect, hourLabel, onhourclose }: {
     apps: AppTotal[];
     selected: string | null;
     onselect: (name: string | null) => void;
+    /** Set when the list is of one hour only. */
+    hourLabel: string | null;
+    onhourclose: () => void;
   } = $props();
+  let showHidden = $state(false);
+  const hidden = $derived(apps.filter((a) => a.hidden).length);
 
   let search = $state('');
   let box: HTMLInputElement;
   const largest = $derived(Math.max(1, ...apps.map((a) => a.rx + a.tx)));
-  const found = $derived(apps.filter((a) => a.name.toLowerCase().includes(search.trim().toLowerCase())));
+  const found = $derived(
+    apps.filter((a) => (showHidden || !a.hidden) && a.name.toLowerCase().includes(search.trim().toLowerCase())),
+  );
 
   function shortcut(e: KeyboardEvent) {
     if ((e.key === 'f' && e.ctrlKey) || (e.key === '/' && !(e.target instanceof HTMLInputElement))) {
@@ -40,6 +47,9 @@
       />
     </label>
   </header>
+  {#if hourLabel}
+    <button class="hour" title="Show the whole day" onclick={onhourclose}><span>{hourLabel}</span><Icon name="close" size={13} /></button>
+  {/if}
   <ul>
     {#each found as app (app.name)}
       {const total = $derived(app.rx + app.tx)}
@@ -47,7 +57,7 @@
         <button aria-pressed={selected === app.name} onclick={() => onselect(selected === app.name ? null : app.name)}>
           <AppIcon name={app.name} icon={app.icon} />
           <span class="body">
-            <span class="top"><span class="name">{app.name}</span><span class="total num">{bytes(total)}</span></span>
+            <span class="top"><span class="name">{app.name}{#if app.fresh}<em>New</em>{/if}</span><span class="total num">{bytes(total)}</span></span>
             <span class="bar" style:width="{(total / largest) * 100}%">
               <span style:flex-grow={app.rx} style:background="var(--down)"></span>
               <span style:flex-grow={app.tx} style:background="var(--up)"></span>
@@ -61,6 +71,9 @@
         {apps.length ? `No app matches "${search.trim()}".` : 'No app used the network in this period.'}
       </li>
     {/each}
+    {#if hidden}
+      <li><button class="more quiet" onclick={() => (showHidden = !showHidden)}>{showHidden ? 'Leave hidden apps out' : `Show ${hidden} hidden`}</button></li>
+    {/if}
   </ul>
 </section>
 
@@ -85,4 +98,7 @@
   .bar { display: flex; gap: 2px; min-width: 6px; height: 4px; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   .bar span { min-width: 0; flex-basis: 0; border-radius: 2px; }
   .none { padding: 12px; }
+  em { margin-left: 7px; padding: 1px 6px; border-radius: 6px; background: var(--picked); font-size: 11px; font-style: normal; font-weight: 700; }
+  button.hour { align-items: center; align-self: flex-start; width: auto; margin: 0 24px 6px; padding: 5px 10px; background: var(--picked); font-weight: 600; }
+  button.more { justify-content: center; font-size: 13px; }
 </style>

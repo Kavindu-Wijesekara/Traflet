@@ -1,16 +1,17 @@
 <script lang="ts">
+  import type { Filter } from '../lib/types';
   import { api } from '../lib/api';
   import { addDays, longDay, monthGrid, monthName } from '../lib/dates';
   import { bytes } from '../lib/format';
   import { theme } from '../lib/theme.svelte';
   import Icon from './Icon.svelte';
 
-  let { day, today, onpick, onclose, network }: {
+  let { day, today, onpick, onclose, filter }: {
     day: string;
     today: string;
     onpick: (day: string) => void;
     onclose: () => void;
-    network: string | null;
+    filter: Filter;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -26,7 +27,7 @@
     const days = monthGrid(month).filter((d) => d !== null);
     const last = days[days.length - 1];
     let current = true;
-    api.getReport(days[0], last < today ? last : today, network).then(
+    api.getReport(days[0], last < today ? last : today, filter).then(
       (r) => { if (current) totals = Object.fromEntries(r.days.map((d) => [d.day, d.rx + d.tx])); },
       () => { if (current) totals = {}; },
     );

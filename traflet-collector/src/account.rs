@@ -20,6 +20,8 @@ pub struct Origin {
     pub folder: String,
     /// The service, for apps that lump several together.
     pub unit: String,
+    /// The other end was on a local network, not the internet.
+    pub local: bool,
 }
 
 #[derive(Clone, Debug)]

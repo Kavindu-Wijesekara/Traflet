@@ -4,18 +4,22 @@
   import { bytes, tick, ticks } from '../lib/format';
   import type { DayTotal, HourTotal } from '../lib/types';
 
-  let { days, hours, today, onday }: {
+  let { days, hours, today, onday, hour, onhour }: {
     days: DayTotal[];
     hours: HourTotal[];
     today: string;
     onday: (day: string) => void;
+    /** The hour whose apps are listed. */
+    hour: number | null;
+    onhour: (hour: number | null) => void;
   } = $props();
 
   const bars = $derived(
     hours.length
-      ? hours.map((h) => ({ ...h, day: '', axis: h.hour % 3 === 0 ? hourLabel(h.hour) : '', title: hourSpan(h.hour) }))
+      ? hours.map((h) => ({ ...h, at: h.hour as number | null, day: '', axis: h.hour % 3 === 0 ? hourLabel(h.hour) : '', title: hourSpan(h.hour) }))
       : days.map((d, i) => ({
           ...d,
+          at: null as number | null,
           axis: days.length <= 10 ? (d.day === today ? 'Today' : weekday(d.day)) : (days.length - 1 - i) % 5 === 0 ? shortDay(d.day) : '',
           title: longDay(d.day),
         })),
@@ -50,13 +54,14 @@
     <div class="bars">
       {#each bars as b, i}
         <button
-          class={{ plain: !b.day, dim: active !== null && active !== i }}
+          class={{ dim: active !== null ? active !== i : hour !== null && b.at !== hour }}
+          aria-pressed={b.at === null ? undefined : b.at === hour}
           tabindex={i === stop ? 0 : -1}
           aria-label="{b.title}: {bytes(b.rx)} down, {bytes(b.tx)} up"
           onpointerenter={() => (active = i)}
           onfocus={() => { active = i; focused = i; }}
           onblur={() => (active = null)}
-          onclick={() => b.day && onday(b.day)}
+          onclick={() => (b.at === null ? onday(b.day) : onhour(b.at === hour ? null : b.at))}
         >
           <span class="down" style:bottom="calc({100 - base}% + 1px)" style:height="{(b.rx / whole) * 100}%"></span>
           <span class="up" style:top="calc({base}% + 2px)" style:height="{(b.tx / whole) * 100}%"></span>
@@ -88,7 +93,6 @@
   .line.base { background: var(--line-strong); }
   .bars { position: absolute; inset: 0; display: flex; }
   button { position: relative; flex: 1; transition: opacity 120ms; }
-  button.plain { cursor: default; }
   button.dim { opacity: 0.45; }
   button span {
     position: absolute;

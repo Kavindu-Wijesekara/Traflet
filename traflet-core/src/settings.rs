@@ -1,25 +1,42 @@
 //! The user's settings file.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Data allowance per billing period.
+    /// Data allowance per billing period, counting every network.
     pub limit_bytes: Option<u64>,
-    /// Day of the month the period starts on, 1 to 28.
+    /// Allowances for single networks, by label.
+    pub limits: BTreeMap<String, u64>,
+    /// Day of the month the period starts on, 1 to 31.
     pub reset_day: u8,
     /// Names the user gave to networks, by connection name. Networks sharing
     /// one are counted together.
     pub network_labels: BTreeMap<String, String>,
+    /// Names the user gave to apps, by the name they had. Apps given the same
+    /// one are counted together.
+    pub aliases: BTreeMap<String, String>,
+    /// Apps no longer to be marked as new.
+    pub known: BTreeSet<String>,
+    /// Apps left out of lists. Their usage still counts in totals.
+    pub hidden: BTreeSet<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { limit_bytes: None, reset_day: 1, network_labels: BTreeMap::new() }
+        Settings {
+            limit_bytes: None,
+            limits: BTreeMap::new(),
+            reset_day: 1,
+            network_labels: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            known: BTreeSet::new(),
+            hidden: BTreeSet::new(),
+        }
     }
 }
 
@@ -28,15 +45,22 @@ impl Settings {
         Settings {
             // A limit of nothing means no limit.
             limit_bytes: self.limit_bytes.filter(|&n| n > 0),
-            reset_day: self.reset_day.clamp(1, 28),
-            network_labels: self
-                .network_labels
-                .into_iter()
-                .map(|(name, label)| (name, label.trim().to_string()))
-                .filter(|(_, label)| !label.is_empty())
-                .collect(),
+            limits: self.limits.into_iter().filter(|&(_, n)| n > 0).collect(),
+            reset_day: self.reset_day.clamp(1, 31),
+            network_labels: named(self.network_labels),
+            aliases: named(self.aliases).into_iter().filter(|(old, new)| old != new).collect(),
+            known: self.known,
+            hidden: self.hidden,
         }
     }
+}
+
+/// Trimmed, without the ones left blank.
+fn named(map: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    map.into_iter()
+        .map(|(key, name)| (key, name.trim().to_string()))
+        .filter(|(_, name)| !name.is_empty())
+        .collect()
 }
 
 /// A missing or damaged file gives the defaults.

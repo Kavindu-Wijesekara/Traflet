@@ -92,8 +92,9 @@ Card {
             ink: card.ink
             dim: card.widget.colors.dim
             text: card.planState === "none" ? ""
-                : i18n("%1 of %2 used, period ends %3", card.size(card.plan.used),
-                       card.size(card.plan.limit_bytes), card.day(card.plan.period_end))
+                : (card.plan.network ? card.plan.network + ": " : "")
+                    + i18n("%1 of %2 used, period ends %3", card.size(card.plan.used),
+                           card.size(card.plan.limit_bytes), card.day(card.plan.period_end))
         }
         Hint {
             ink: card.ink
