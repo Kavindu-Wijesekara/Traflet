@@ -1,6 +1,7 @@
 //! Turns raw kernel rows into samples, using what is known about the host.
 
-use crate::account::{Iface, Sample};
+use crate::account::{Iface, Origin, Sample};
+use crate::networks::Networks;
 use crate::appkey::app_key;
 use traflet_common::{Key, PRIVATE_PEER, Value};
 use std::collections::HashMap;
@@ -13,6 +14,17 @@ pub struct Group {
     /// The group's processes are in their own network namespace.
     pub own_netns: bool,
 }
+
+/// What was read about a process while it ran.
+#[derive(Clone, Debug, Default)]
+pub struct Process {
+    pub name: String,
+    pub program: String,
+    pub folder: String,
+}
+
+/// Apps that are really several services or programs under one name.
+const LUMPED: &[&str] = &["system", "updates", "other"];
 
 /// `ARPHRD_NONE`, the type of tun and WireGuard interfaces.
 const ARPHRD_NONE: u32 = 65534;
@@ -35,14 +47,16 @@ pub fn samples(
     rows: &[(Key, Value)],
     groups: &HashMap<u64, Group>,
     interfaces: &HashMap<u32, Iface>,
-    processes: &HashMap<u32, String>,
+    processes: &HashMap<u32, Process>,
+    networks: &Networks,
 ) -> Vec<Sample> {
     let unknown = Group::default();
     rows.iter()
         .map(|&(key, total)| {
             let group = groups.get(&key.cgroup_id).unwrap_or(&unknown);
             let thread = String::from_utf8_lossy(&key.comm);
-            let program = processes.get(&key.tgid).map_or_else(|| thread.trim_end_matches('\0'), String::as_str);
+            let process = processes.get(&key.tgid);
+            let program = process.map_or_else(|| thread.trim_end_matches('\0'), |p| p.name.as_str());
             let app = app_key(&group.path, program, &group.program);
             // Only containers: browser sandboxes have namespaces of their own too.
             let iface = if !(group.own_netns && app == "containers") {
@@ -53,8 +67,19 @@ pub fn samples(
             } else {
                 Iface::Physical
             };
+            // A container's card numbers are its own, and a tunnel rides on the
+            // default network.
+            let card = (iface == Iface::Physical && !(group.own_netns && app == "containers")).then_some(key.ifindex);
+            let unit = if LUMPED.contains(&app.as_str()) { group.path.rsplit('/').next().unwrap_or("") } else { "" };
+            let origin = Origin {
+                network: networks.name(card),
+                program: process.map_or_else(String::new, |p| p.program.clone()),
+                folder: process.map_or_else(String::new, |p| p.folder.clone()),
+                unit: unit.into(),
+            };
             Sample {
                 key,
+                origin,
                 app,
                 total,
                 iface,
@@ -85,7 +110,7 @@ mod tests {
 
     fn run(rows: &[(Key, Value)]) -> Vec<(String, Iface, bool)> {
         let interfaces = [(1, Iface::Loopback), (2, Iface::Physical), (7, Iface::Tunnel)].into();
-        samples(rows, &groups(), &interfaces, &HashMap::new())
+        samples(rows, &groups(), &interfaces, &HashMap::new(), &Networks::default())
             .into_iter()
             .map(|s| (s.app, s.iface, s.vpn_carrier))
             .collect()
@@ -127,7 +152,7 @@ mod tests {
         // Browser sandboxes also use separate network namespaces.
         let groups = [(5, Group { path: "/user.slice/app-helium@1.service".into(), own_netns: true, ..Group::default() })].into();
         let interfaces = [(7, Iface::Tunnel)].into();
-        let got = samples(&[row(5, 7, PRIVATE_PEER)], &groups, &interfaces, &HashMap::new());
+        let got = samples(&[row(5, 7, PRIVATE_PEER)], &groups, &interfaces, &HashMap::new(), &Networks::default());
         assert_eq!(got[0].iface, Iface::Tunnel);
     }
 
@@ -138,14 +163,45 @@ mod tests {
         let (mut key, value) = row(5, 2, 0);
         key.comm[..11].copy_from_slice(b"HTTP Client");
         key.tgid = 42;
-        let names = [(42, "claude".to_string())].into();
-        assert_eq!(samples(&[(key, value)], &groups, &HashMap::new(), &names)[0].app, "claude");
+        let names = [(42, Process { name: "claude".into(), ..Process::default() })].into();
+        assert_eq!(samples(&[(key, value)], &groups, &HashMap::new(), &names, &Networks::default())[0].app, "claude");
         // A program that has already exited keeps the thread name.
-        assert_eq!(samples(&[(key, value)], &groups, &HashMap::new(), &HashMap::new())[0].app, "HTTP Client");
+        assert_eq!(samples(&[(key, value)], &groups, &HashMap::new(), &HashMap::new(), &Networks::default())[0].app, "HTTP Client");
     }
 
     #[test]
     fn vanished_group_is_other() {
         assert_eq!(run(&[row(99, 2, 0)]), [("other".into(), Iface::Physical, false)]);
+    }
+
+    fn networks() -> Networks {
+        Networks { cards: [(2, "Home WiFi".to_string()), (3, "Office".to_string())].into(), default: "Office".into() }
+    }
+
+    #[test]
+    fn traffic_is_tagged_with_its_cards_network_and_tunnels_with_the_default() {
+        let interfaces = [(2, Iface::Physical), (7, Iface::Tunnel)].into();
+        let got = samples(&[row(1, 2, 0), row(1, 7, 0)], &HashMap::new(), &interfaces, &HashMap::new(), &networks());
+        assert_eq!(got[0].origin.network, "Home WiFi");
+        assert_eq!(got[1].origin.network, "Office");
+    }
+
+    #[test]
+    fn a_process_supplies_program_and_folder_and_lumps_keep_their_unit() {
+        let groups = [
+            (1, Group { path: "/system.slice/cups.service".into(), ..Group::default() }),
+            (2, Group { path: "/user.slice/app-org.kde.konsole-7.scope".into(), ..Group::default() }),
+        ]
+        .into();
+        let node = Process { name: "node".into(), program: "/usr/bin/node".into(), folder: "/srv/shop".into() };
+        let processes = [(9, node)].into();
+        let mut in_terminal = row(2, 2, 0);
+        in_terminal.0.tgid = 9;
+        let got = samples(&[row(1, 2, 0), in_terminal], &groups, &HashMap::new(), &processes, &Networks::default());
+        assert_eq!((got[0].app.as_str(), got[0].origin.unit.as_str()), ("system", "cups.service"));
+        assert_eq!(got[1].app, "node");
+        assert_eq!(got[1].origin.program, "/usr/bin/node");
+        assert_eq!(got[1].origin.folder, "/srv/shop");
+        assert_eq!(got[1].origin.unit, "");
     }
 }

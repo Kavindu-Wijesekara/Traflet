@@ -125,7 +125,12 @@ function live(): Live | null {
   };
 }
 
-let settings: Settings = { limit_bytes: limit === 'none' ? null : Number(limit) * 1e9, reset_day: 1 };
+let settings: Settings = { limit_bytes: limit === 'none' ? null : Number(limit) * 1e9, reset_day: 1, network_labels: {} };
+
+// Made-up share of the traffic on each network.
+const SHARES: Record<string, number> = { Office: 0.7, Home: 0.3 };
+const scaled = <T extends { rx: number; tx: number }>(items: T[], by: number): T[] =>
+  items.map((i) => ({ ...i, rx: Math.round(i.rx * by), tx: Math.round(i.tx * by) }));
 
 function plan(): Plan {
   const now = today();
@@ -150,11 +155,47 @@ function plan(): Plan {
 const later = <T>(value: T, ms = 30) => new Promise<T>((done) => setTimeout(() => done(value), ms));
 
 export const mock: Api = {
-  getReport: (from, to) => later(report(from, to)),
-  getAppHistory: (name, from, to) => {
-    const h: History = { name, ...history(APPS.filter((a) => a[0] === name), from, to) };
-    return later(h);
+  getReport: (from, to, network) => {
+    const r = report(from, to);
+    if (!network) return later(r);
+    const by = SHARES[network] ?? 0;
+    const [total] = scaled([r], by);
+    return later({ ...total, days: scaled(r.days, by), hours: scaled(r.hours, by), apps: scaled(r.apps, by) });
   },
+  getAppHistory: (name, from, to, network) => {
+    const h: History = { name, ...history(APPS.filter((a) => a[0] === name), from, to) };
+    const by = network ? (SHARES[network] ?? 0) : 1;
+    return later({ name, days: scaled(h.days, by), hours: scaled(h.hours, by) });
+  },
+  getAppDetails: (name, from, to, network) => {
+    const h = history(APPS.filter((a) => a[0] === name), from, to);
+    const total = sum(h.days);
+    const networks = Object.entries(SHARES)
+      .filter(([label]) => !network || label === network)
+      .map(([label, by]) => scaled([{ label, ...total }], by)[0]);
+    const place = (program: string, folder: string, unit: string, by: number) =>
+      scaled([{ program, folder, unit, ...total }], by)[0];
+    return later({
+      networks,
+      hours: h.hours,
+      places:
+        name === 'Other system traffic'
+          ? [place('/usr/sbin/cupsd', '/', 'cups.service', 0.8), place('', '', 'run-r41.service', 0.2)]
+          : [
+              place('/home/sam/.local/share/mise/installs/node/24.13.0/bin/node', '/home/sam/work/shop-api', '', 0.75),
+              place('/usr/bin/curl', '/home/sam', '', 0.25),
+            ],
+      first_day: addDays(today(), -12),
+      last_day: today(),
+    });
+  },
+  getNetworks: (from, to) => {
+    const total = sum(history(APPS, from, to).days);
+    return later(Object.entries(SHARES).map(([label, by]) => scaled([{ label, ...total }], by)[0]));
+  },
+  getKnownNetworks: () => later(['Adventa WLAN', 'Home WiFi', 'Wired connection 1']),
+  describe: (program, unit) =>
+    later(unit === 'cups.service' ? 'CUPS Scheduler' : program.endsWith('curl') ? 'Utility for getting files from remote servers' : null),
   getLive: () => later(live(), 5),
   getSettings: () => later({ ...settings }),
   saveSettings: async (s) => {

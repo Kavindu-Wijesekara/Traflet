@@ -1,23 +1,56 @@
 //! The Traflet window. The page asks for data through the commands below;
 //! all reading happens in `traflet-core`.
 
+mod about;
 mod files;
 mod frames;
 
-use traflet_core::{Core, History, Live, Paths, Plan, Report, Settings};
+use traflet_core::{Core, Details, History, Live, NetworkTotal, Paths, Plan, Report, Settings};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
 // `(async)` keeps file and database reads off the window's own thread.
 
 #[tauri::command(async)]
-fn get_report(core: State<'_, Core>, from: String, to: String) -> Report {
-    core.report(&from, &to, since_epoch().as_secs())
+fn get_report(core: State<'_, Core>, from: String, to: String, network: Option<String>) -> Report {
+    core.report_on(&from, &to, network.as_deref(), since_epoch().as_secs())
 }
 
 #[tauri::command(async)]
-fn get_app_history(core: State<'_, Core>, name: String, from: String, to: String) -> Result<History, String> {
-    core.app_history(&name, &from, &to)
+fn get_app_history(
+    core: State<'_, Core>,
+    name: String,
+    from: String,
+    to: String,
+    network: Option<String>,
+) -> Result<History, String> {
+    core.app_history_on(&name, &from, &to, network.as_deref())
+}
+
+#[tauri::command(async)]
+fn get_app_details(
+    core: State<'_, Core>,
+    name: String,
+    from: String,
+    to: String,
+    network: Option<String>,
+) -> Result<Details, String> {
+    core.app_details(&name, &from, &to, network.as_deref())
+}
+
+#[tauri::command(async)]
+fn get_networks(core: State<'_, Core>, from: String, to: String) -> Result<Vec<NetworkTotal>, String> {
+    core.networks(&from, &to)
+}
+
+#[tauri::command(async)]
+fn get_known_networks(core: State<'_, Core>) -> Result<Vec<String>, String> {
+    core.known_networks()
+}
+
+#[tauri::command(async)]
+fn describe(program: String, unit: String) -> Option<String> {
+    about::describe(&program, &unit)
 }
 
 #[tauri::command(async)]
@@ -41,13 +74,19 @@ fn get_plan(core: State<'_, Core>) -> Result<Plan, String> {
 }
 
 #[tauri::command(async)]
-fn export_csv(app: AppHandle, core: State<'_, Core>, from: String, to: String) -> Result<String, String> {
+fn export_csv(
+    app: AppHandle,
+    core: State<'_, Core>,
+    from: String,
+    to: String,
+    network: Option<String>,
+) -> Result<String, String> {
     let paths = app.path();
     let dir = paths
         .download_dir()
         .or_else(|_| paths.home_dir().map(|h| h.join("Downloads")))
         .map_err(|e| e.to_string())?;
-    let text = core.export_csv(&from, &to)?;
+    let text = core.export_csv_on(&from, &to, network.as_deref())?;
     Ok(files::save_csv(&dir, &from, &to, &text)?.display().to_string())
 }
 
@@ -81,6 +120,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_report,
             get_app_history,
+            get_app_details,
+            get_networks,
+            get_known_networks,
+            describe,
             get_live,
             get_settings,
             save_settings,

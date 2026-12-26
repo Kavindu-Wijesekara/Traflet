@@ -15,10 +15,24 @@ export interface Report {
   apps: AppTotal[];
 }
 export interface History { name: string; days: DayTotal[]; hours: HourTotal[] }
+export interface NetworkTotal { label: string; rx: number; tx: number }
+export interface Place { program: string; folder: string; unit: string; rx: number; tx: number }
+export interface Details {
+  networks: NetworkTotal[];
+  hours: HourTotal[];
+  places: Place[];
+  first_day: string | null;
+  last_day: string | null;
+}
 export interface Point { age_ms: number; down: number; up: number }
 export interface AppSpeed { name: string; icon: string | null; down: number; up: number }
 export interface Live { points: Point[]; apps: AppSpeed[] }
-export interface Settings { limit_bytes: number | null; reset_day: number }
+export interface Settings {
+  limit_bytes: number | null;
+  reset_day: number;
+  /** Labels by connection name. */
+  network_labels: Record<string, string>;
+}
 export interface Plan {
   limit_bytes: number | null;
   used: number;
@@ -27,12 +41,16 @@ export interface Plan {
   projected: number;
 }
 export interface Api {
-  getReport(from: string, to: string): Promise<Report>;
-  getAppHistory(name: string, from: string, to: string): Promise<History>;
+  getReport(from: string, to: string, network: string | null): Promise<Report>;
+  getAppHistory(name: string, from: string, to: string, network: string | null): Promise<History>;
+  getAppDetails(name: string, from: string, to: string, network: string | null): Promise<Details>;
+  getNetworks(from: string, to: string): Promise<NetworkTotal[]>;
+  getKnownNetworks(): Promise<string[]>;
+  describe(program: string, unit: string): Promise<string | null>;
   getLive(): Promise<Live | null>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
   getPlan(): Promise<Plan>;
-  exportCsv(from: string, to: string): Promise<string>;
+  exportCsv(from: string, to: string, network: string | null): Promise<string>;
   getIcon(icon: string, dark: boolean): Promise<string | null>;
 }

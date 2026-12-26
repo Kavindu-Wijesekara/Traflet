@@ -5,11 +5,12 @@
   import { theme } from '../lib/theme.svelte';
   import Icon from './Icon.svelte';
 
-  let { day, today, onpick, onclose }: {
+  let { day, today, onpick, onclose, network }: {
     day: string;
     today: string;
     onpick: (day: string) => void;
     onclose: () => void;
+    network: string | null;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -25,7 +26,7 @@
     const days = monthGrid(month).filter((d) => d !== null);
     const last = days[days.length - 1];
     let current = true;
-    api.getReport(days[0], last < today ? last : today).then(
+    api.getReport(days[0], last < today ? last : today, network).then(
       (r) => { if (current) totals = Object.fromEntries(r.days.map((d) => [d.day, d.rx + d.tx])); },
       () => { if (current) totals = {}; },
     );

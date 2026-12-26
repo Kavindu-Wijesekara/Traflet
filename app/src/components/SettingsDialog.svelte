@@ -12,6 +12,8 @@
   let limit = $state<number | null>(null);
   let resetDay = $state<number | null>(1);
   let ready = $state(false);
+  let networks = $state<string[]>([]);
+  let labels = $state<Record<string, string>>({});
   let error = $state('');
   // The bytes behind the number in the limit field.
   let exact: number | null = null;
@@ -37,10 +39,16 @@
         exact = s.limit_bytes;
         limit = exact ? gigas(exact) : null;
         resetDay = s.reset_day;
+        labels = { ...s.network_labels };
         ready = true;
       },
       (e) => (error = `Could not read your settings: ${e}`),
     );
+  });
+
+  // Without this list the labels already saved are still kept.
+  $effect(() => {
+    api.getKnownNetworks().then((n) => (networks = n), () => (networks = []));
   });
 
   async function save(e: SubmitEvent) {
@@ -53,6 +61,7 @@
         await api.saveSettings({
           limit_bytes: limitBytes(limit, exact),
           reset_day: Math.min(28, Math.max(1, Math.round(resetDay ?? 1))),
+          network_labels: $state.snapshot(labels),
         });
       }
       onsaved();
@@ -78,6 +87,17 @@
       <span>Starts again on day <small class="quiet">1 to 28</small></span>
       <span class="field"><input type="number" min="1" max="28" step="1" required bind:value={resetDay} disabled={!ready} /></span>
     </label>
+
+    {#if networks.length}
+      <h3>Networks</h3>
+      <p class="quiet">Give networks a label such as Office or Home. Networks with the same label are counted together.</p>
+      {#each networks as name (name)}
+        <label>
+          <span class="network">{name}</span>
+          <span class="field"><input type="text" placeholder="No label" maxlength="30" bind:value={() => labels[name] ?? '', (v) => (labels[name] = v)} disabled={!ready} /></span>
+        </label>
+      {/each}
+    {/if}
 
     <h3>Appearance</h3>
     <fieldset>
@@ -144,7 +164,8 @@
   .choice input { accent-color: var(--down); }
   small { font-weight: 400; margin-left: 4px; }
   .field { display: flex; align-items: center; gap: 8px; width: 140px; }
-  input[type='number'] { width: 100%; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); user-select: text; }
+  .network { min-width: 0; overflow-wrap: anywhere; }
+  input[type='number'], input[type='text'] { width: 100%; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); user-select: text; }
   [role='alert'] { margin-top: 14px; }
   footer { display: flex; gap: 8px; margin-top: 20px; }
   footer span { flex: 1; }

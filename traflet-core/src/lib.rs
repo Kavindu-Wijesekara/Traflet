@@ -7,6 +7,7 @@ mod dates;
 mod db;
 mod live;
 mod names;
+mod network;
 mod settings;
 
 use names::{Entry, Names};
@@ -14,12 +15,15 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use network::NOT_RECORDED;
 pub use settings::Settings;
 
 const DEFAULT_DB: &str = "/var/lib/traflet/usage.db";
 const DEFAULT_LIVE: &str = "/run/traflet/live.tsv";
 /// How many apps the status lists.
 const TOP: usize = 5;
+/// How many places an app's details list.
+const PLACES: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paths {
@@ -95,6 +99,36 @@ pub struct History {
     pub hours: Vec<HourTotal>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NetworkTotal {
+    pub label: String,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+/// A program in a folder, or a service. Parts that could not be read are empty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub program: String,
+    pub folder: String,
+    pub unit: String,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Details {
+    /// Largest first, "Not recorded" last.
+    pub networks: Vec<NetworkTotal>,
+    /// The range added up by hour of the day: 24 entries, or none.
+    pub hours: Vec<HourTotal>,
+    /// Largest first.
+    pub places: Vec<Place>,
+    /// Over everything recorded, not only the range.
+    pub first_day: Option<String>,
+    pub last_day: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Live {
     /// Oldest first.
@@ -159,6 +193,11 @@ impl Core {
     }
 
     pub fn report(&self, from: &str, to: &str, now_secs: u64) -> Report {
+        self.report_on(from, to, None, now_secs)
+    }
+
+    /// The report for the networks under one label, or for all of them.
+    pub fn report_on(&self, from: &str, to: &str, network: Option<&str>, now_secs: u64) -> Report {
         let mut report = Report {
             collector: CollectorState::NeverRan,
             error: None,
@@ -181,19 +220,29 @@ impl Core {
         report.from = range[0].clone();
         report.to = range[range.len() - 1].clone();
         report.days = day_totals(&range, &[]);
-        if let Err(error) = self.read_report(&mut report, &range, now_secs) {
+        if let Err(error) = self.read_report(&mut report, &range, network, now_secs) {
             report.collector = CollectorState::Error;
             report.error = Some(error.to_string());
         }
         report
     }
 
-    fn read_report(&self, report: &mut Report, range: &[String], now_secs: u64) -> rusqlite::Result<()> {
+    fn read_report(
+        &self,
+        report: &mut Report,
+        range: &[String],
+        network: Option<&str>,
+        now_secs: u64,
+    ) -> rusqlite::Result<()> {
         let Some(conn) = db::open(&self.paths.db)? else { return Ok(()) };
         // One transaction, so the totals agree with each other.
         let conn = conn.unchecked_transaction()?;
-        let rows = db::days(&conn, &report.from, &report.to)?;
-        let hours = if range.len() == 1 { db::hours(&conn, &report.from)? } else { Vec::new() };
+        let labels = self.settings().network_labels;
+        let rows = network::days(&conn, &report.from, &report.to, network, &labels)?;
+        let hours = match range {
+            [day] => by_hour(network::hourly(&conn, day, day, network, &labels)?),
+            _ => Vec::new(),
+        };
         let stale = db::stale(&conn, now_secs)?;
 
         report.collector = if stale { CollectorState::Stopped } else { CollectorState::Ok };
@@ -207,12 +256,17 @@ impl Core {
 
     /// One app's days (and hours, for a single day), by its display name.
     pub fn app_history(&self, name: &str, from: &str, to: &str) -> Result<History, String> {
+        self.app_history_on(name, from, to, None)
+    }
+
+    pub fn app_history_on(&self, name: &str, from: &str, to: &str, network: Option<&str>) -> Result<History, String> {
         let range = dates::range(from, to)?;
         let (mut rows, mut hours) = (Vec::new(), Vec::new());
         if let Some(conn) = db::open(&self.paths.db).map_err(text)? {
-            rows = db::days(&conn, &range[0], &range[range.len() - 1]).map_err(text)?;
-            if range.len() == 1 {
-                hours = db::hours(&conn, &range[0]).map_err(text)?;
+            let labels = self.settings().network_labels;
+            rows = network::days(&conn, &range[0], &range[range.len() - 1], network, &labels).map_err(text)?;
+            if let [day] = range.as_slice() {
+                hours = by_hour(network::hourly(&conn, day, day, network, &labels).map_err(text)?);
             }
         }
         rows.retain(|r| self.names.lookup(&r.app).name == name);
@@ -221,6 +275,94 @@ impl Core {
             days: day_totals(&range, &rows),
             hours: hour_totals(hours.iter().filter(|r| self.names.lookup(&r.app).name == name)),
         })
+    }
+
+    /// Usage in the range by network label.
+    pub fn networks(&self, from: &str, to: &str) -> Result<Vec<NetworkTotal>, String> {
+        let range = dates::range(from, to)?;
+        match db::open(&self.paths.db).map_err(text)? {
+            Some(conn) => self.network_totals(&conn, &range[0], &range[range.len() - 1], |_| true).map_err(text),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Every network ever recorded, by connection name.
+    pub fn known_networks(&self) -> Result<Vec<String>, String> {
+        match db::open(&self.paths.db).map_err(text)? {
+            Some(conn) => db::networks(&conn).map_err(text),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Where and as what an app ran, to work out what an unclear name is.
+    pub fn app_details(&self, name: &str, from: &str, to: &str, network: Option<&str>) -> Result<Details, String> {
+        let range = dates::range(from, to)?;
+        let (from, to) = (&range[0], &range[range.len() - 1]);
+        let mut details =
+            Details { networks: Vec::new(), hours: Vec::new(), places: Vec::new(), first_day: None, last_day: None };
+        let Some(conn) = db::open(&self.paths.db).map_err(text)? else { return Ok(details) };
+        let labels = self.settings().network_labels;
+        let is_it = |key: &str| self.names.lookup(key).name == name;
+
+        details.networks = self.network_totals(&conn, from, to, is_it).map_err(text)?;
+        details.networks.retain(|n| network.is_none_or(|wanted| n.label == wanted));
+
+        let hours = by_hour(network::hourly(&conn, from, to, network, &labels).map_err(text)?);
+        details.hours = hour_totals(hours.iter().filter(|r| is_it(&r.app)));
+
+        let mut places: BTreeMap<(String, String, String), (u64, u64)> = BTreeMap::new();
+        for d in db::details(&conn, from, to).map_err(text)? {
+            let on_it = network.is_none_or(|wanted| network::label(&labels, &d.network) == wanted);
+            if on_it && is_it(&d.app) {
+                let sum = places.entry((d.program, d.folder, d.unit)).or_default();
+                sum.0 += d.rx;
+                sum.1 += d.tx;
+            }
+        }
+        details.places = places
+            .into_iter()
+            .map(|((program, folder, unit), (rx, tx))| Place { program, folder, unit, rx, tx })
+            .collect();
+        details.places.sort_by_key(|p| std::cmp::Reverse(p.rx + p.tx));
+        details.places.truncate(PLACES);
+
+        for (app, first, last) in db::app_days(&conn).map_err(text)? {
+            if is_it(&app) {
+                if details.first_day.as_ref().is_none_or(|d| first < *d) {
+                    details.first_day = Some(first);
+                }
+                if details.last_day.as_ref().is_none_or(|d| last > *d) {
+                    details.last_day = Some(last);
+                }
+            }
+        }
+        Ok(details)
+    }
+
+    fn network_totals(
+        &self,
+        conn: &rusqlite::Connection,
+        from: &str,
+        to: &str,
+        wanted: impl Fn(&str) -> bool,
+    ) -> rusqlite::Result<Vec<NetworkTotal>> {
+        let labels = self.settings().network_labels;
+        let mut sums: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        for d in db::details(conn, from, to)? {
+            if wanted(&d.app) {
+                let sum = sums.entry(network::label(&labels, &d.network)).or_default();
+                sum.0 += d.rx;
+                sum.1 += d.tx;
+            }
+        }
+        let mut totals: Vec<_> = sums.into_iter().map(|(label, (rx, tx))| NetworkTotal { label, rx, tx }).collect();
+        totals.sort_by_key(|n| std::cmp::Reverse(n.rx + n.tx));
+        let rest = network::days(conn, from, to, Some(NOT_RECORDED), &labels)?;
+        let (rx, tx) = rest.iter().filter(|r| wanted(&r.app)).fold((0, 0), |a, r| (a.0 + r.rx, a.1 + r.tx));
+        if rx + tx > 0 {
+            totals.push(NetworkTotal { label: NOT_RECORDED.into(), rx, tx });
+        }
+        Ok(totals)
     }
 
     /// `None` when the collector has not written a reading lately.
@@ -278,10 +420,15 @@ impl Core {
 
     /// One line per day and app.
     pub fn export_csv(&self, from: &str, to: &str) -> Result<String, String> {
+        self.export_csv_on(from, to, None)
+    }
+
+    pub fn export_csv_on(&self, from: &str, to: &str, network: Option<&str>) -> Result<String, String> {
         let range = dates::range(from, to)?;
         let mut lines: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
         if let Some(conn) = db::open(&self.paths.db).map_err(text)? {
-            for row in db::days(&conn, &range[0], &range[range.len() - 1]).map_err(text)? {
+            let labels = self.settings().network_labels;
+            for row in network::days(&conn, &range[0], &range[range.len() - 1], network, &labels).map_err(text)? {
                 let sum = lines.entry((row.when, self.names.lookup(&row.app).name)).or_default();
                 sum.0 += row.rx;
                 sum.1 += row.tx;
@@ -370,6 +517,11 @@ fn day_totals(range: &[String], rows: &[db::Usage<String>]) -> Vec<DayTotal> {
         }
     }
     days
+}
+
+/// Rows keyed by hour of the day, whichever day they were on.
+fn by_hour(rows: Vec<db::Usage<(String, u8)>>) -> Vec<db::Usage<u8>> {
+    rows.into_iter().map(|r| db::Usage { when: r.when.1, app: r.app, rx: r.rx, tx: r.tx }).collect()
 }
 
 /// 24 zero-filled hours, or nothing when there are no rows at all.

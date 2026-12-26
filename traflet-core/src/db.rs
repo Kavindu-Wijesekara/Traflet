@@ -15,6 +15,19 @@ pub struct Usage<When> {
     pub tx: u64,
 }
 
+/// Bytes of one app in one hour, on one network, from one program and place.
+pub struct Detail {
+    pub day: String,
+    pub hour: u8,
+    pub app: String,
+    pub network: String,
+    pub program: String,
+    pub folder: String,
+    pub unit: String,
+    pub rx: u64,
+    pub tx: u64,
+}
+
 /// `None` when there is no database yet. It is never created here.
 pub fn open(path: &Path) -> Result<Option<Connection>> {
     if matches!(path.try_exists(), Ok(false)) {
@@ -37,20 +50,64 @@ pub fn first_day(conn: &Connection) -> Result<Option<String>> {
     conn.query_row("SELECT MIN(day) FROM usage", [], |r| r.get(0))
 }
 
-/// Empty for days from before hourly totals, and for a database that has none.
-pub fn hours(conn: &Connection, day: &str) -> Result<Vec<Usage<u8>>> {
-    let exists = conn
-        .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_hourly'", [], |_| Ok(()))
-        .optional()?
-        .is_some();
-    if !exists {
+/// Every hour in the range, with its day.
+pub fn hourly(conn: &Connection, from: &str, to: &str) -> Result<Vec<Usage<(String, u8)>>> {
+    if !has_table(conn, "usage_hourly")? {
         return Ok(Vec::new());
     }
-    conn.prepare("SELECT hour, app, rx_bytes, tx_bytes FROM usage_hourly WHERE day = ?1")?
-        .query_map([day], |r| {
-            Ok(Usage { when: r.get(0)?, app: r.get(1)?, rx: bytes(r.get(2)?), tx: bytes(r.get(3)?) })
+    conn.prepare("SELECT day, hour, app, rx_bytes, tx_bytes FROM usage_hourly WHERE day BETWEEN ?1 AND ?2")?
+        .query_map(params![from, to], |r| {
+            Ok(Usage { when: (r.get(0)?, r.get(1)?), app: r.get(2)?, rx: bytes(r.get(3)?), tx: bytes(r.get(4)?) })
         })?
         .collect()
+}
+
+/// Empty for a database from before networks were recorded.
+pub fn details(conn: &Connection, from: &str, to: &str) -> Result<Vec<Detail>> {
+    if !has_table(conn, "usage_detail")? {
+        return Ok(Vec::new());
+    }
+    conn.prepare(
+        "SELECT day, hour, app, network, program, folder, unit, rx_bytes, tx_bytes
+         FROM usage_detail WHERE day BETWEEN ?1 AND ?2",
+    )?
+    .query_map(params![from, to], |r| {
+        Ok(Detail {
+            day: r.get(0)?,
+            hour: r.get(1)?,
+            app: r.get(2)?,
+            network: r.get(3)?,
+            program: r.get(4)?,
+            folder: r.get(5)?,
+            unit: r.get(6)?,
+            rx: bytes(r.get(7)?),
+            tx: bytes(r.get(8)?),
+        })
+    })?
+    .collect()
+}
+
+pub fn networks(conn: &Connection) -> Result<Vec<String>> {
+    if !has_table(conn, "usage_detail")? {
+        return Ok(Vec::new());
+    }
+    conn.prepare("SELECT DISTINCT network FROM usage_detail WHERE network <> '' ORDER BY network")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// Each app key with the days it has totals for.
+pub fn app_days(conn: &Connection) -> Result<Vec<(String, String, String)>> {
+    conn.prepare("SELECT app, MIN(day), MAX(day) FROM usage GROUP BY app")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
+}
+
+fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |_| Ok(()))
+        .optional()?
+        .is_some())
 }
 
 /// Whether the collector has stopped writing.

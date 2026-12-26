@@ -168,10 +168,10 @@ fn live_speeds_are_merged_and_stop_when_stale() {
 #[test]
 fn settings_default_clamp_and_round_trip() {
     let (dir, core) = empty();
-    let default = Settings { limit_bytes: None, reset_day: 1 };
+    let default = Settings::default();
     assert_eq!(core.settings(), default);
-    core.save_settings(&Settings { limit_bytes: Some(5_000), reset_day: 31 }).unwrap();
-    assert_eq!(core.settings(), Settings { limit_bytes: Some(5_000), reset_day: 28 });
+    core.save_settings(&Settings { limit_bytes: Some(5_000), reset_day: 31, ..Settings::default() }).unwrap();
+    assert_eq!(core.settings(), Settings { limit_bytes: Some(5_000), reset_day: 28, ..Settings::default() });
     let file = paths(&dir).settings;
     std::fs::write(&file, r#"{"reset_day":0}"#).unwrap();
     assert_eq!(core.settings(), default);
@@ -184,7 +184,7 @@ fn settings_default_clamp_and_round_trip() {
 #[test]
 fn a_plan_runs_from_the_reset_day() {
     let (dir, core) = filled();
-    core.save_settings(&Settings { limit_bytes: Some(10_000), reset_day: 24 }).unwrap();
+    core.save_settings(&Settings { limit_bytes: Some(10_000), reset_day: 24, ..Settings::default() }).unwrap();
     // 24th to the 26th: 3 of 31 days, 143 bytes.
     assert_eq!(core.plan("2026-12-26").unwrap(), Plan {
         limit_bytes: Some(10_000),
@@ -193,11 +193,11 @@ fn a_plan_runs_from_the_reset_day() {
         period_end: "2027-01-23".into(),
         projected: 143 * 31 / 3,
     });
-    core.save_settings(&Settings { limit_bytes: None, reset_day: 27 }).unwrap();
+    core.save_settings(&Settings { limit_bytes: None, reset_day: 27, ..Settings::default() }).unwrap();
     let plan = core.plan("2026-12-26").unwrap();
     assert_eq!((plan.period_start.as_str(), plan.period_end.as_str()), ("2026-11-27", "2026-12-26"));
     assert_eq!(plan.used, 1143);
-    core.save_settings(&Settings { limit_bytes: None, reset_day: 15 }).unwrap();
+    core.save_settings(&Settings { limit_bytes: None, reset_day: 15, ..Settings::default() }).unwrap();
     let plan = core.plan("2027-01-03").unwrap();
     assert_eq!((plan.period_start.as_str(), plan.period_end.as_str()), ("2026-12-15", "2027-01-14"));
     assert!(core.plan("soon").is_err());
@@ -254,7 +254,7 @@ fn status_gathers_what_the_widget_shows() {
     assert_eq!(status.today, [app("Google Chrome", Some("google-chrome"), 40, 4), app("code", None, 10, 1)]);
     assert_eq!(status.plan, None);
 
-    core.save_settings(&Settings { limit_bytes: Some(10), reset_day: 1 }).unwrap();
+    core.save_settings(&Settings { limit_bytes: Some(10), reset_day: 1, ..Settings::default() }).unwrap();
     assert_eq!(core.status("2026-12-26", 99_000).plan.unwrap().used, 1143);
 
     let later = core.status("2026-12-26", 2_000_000);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AppDetails from './components/AppDetails.svelte';
   import AppIcon from './components/AppIcon.svelte';
   import AppList from './components/AppList.svelte';
   import Calendar from './components/Calendar.svelte';
@@ -6,6 +7,7 @@
   import HistoryTable from './components/HistoryTable.svelte';
   import Icon from './components/Icon.svelte';
   import LivePanel from './components/LivePanel.svelte';
+  import Menu from './components/Menu.svelte';
   import PlanMeter from './components/PlanMeter.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
   import TitleBar from './components/TitleBar.svelte';
@@ -14,7 +16,7 @@
   import { bytes, parts } from './lib/format';
   import { shell, view } from './lib/shell.svelte';
   import { ticker } from './lib/ticker';
-  import type { History, Live, Plan, Report } from './lib/types';
+  import type { Details, History, Live, NetworkTotal, Plan, Report } from './lib/types';
   import { peak, topApp } from './lib/words';
 
   const PRESETS = [
@@ -27,6 +29,10 @@
   let today = $state(iso(new Date()));
   let range = $state<Range>({ kind: 'today' });
   let selected = $state<string | null>(null);
+  // Null is every network.
+  let network = $state<string | null>(null);
+  let networks = $state<NetworkTotal[]>([]);
+  let details = $state<Details | null>(null);
   let report = $state<Report | null>(null);
   let history = $state<History | null>(null);
   let live = $state<Live | null>(null);
@@ -55,6 +61,7 @@
     : range.kind === 'day' ? `on ${longDay(range.day)}`
     : `from ${shortDay(span.from)} to today`,
   );
+  const where = $derived(network ? `, ${network}` : '');
   const remark = $derived(
     !report || !scope ? '' : [selected ? '' : topApp(report), peak(scope.days, scope.hours)].filter(Boolean).join(' '),
   );
@@ -62,13 +69,20 @@
 
   // Only the newest answer counts when several are on their way.
   let asked = 0;
-  async function load(from: string, to: string, name: string | null) {
+  async function load(from: string, to: string, name: string | null, on: string | null) {
     const ticket = ++asked;
     try {
-      const [r, h] = await Promise.all([api.getReport(from, to), name ? api.getAppHistory(name, from, to) : null]);
+      const [r, h, d, n] = await Promise.all([
+        api.getReport(from, to, on),
+        name ? api.getAppHistory(name, from, to, on) : null,
+        name ? api.getAppDetails(name, from, to, on) : null,
+        api.getNetworks(from, to),
+      ]);
       if (ticket !== asked) return;
       report = r;
       history = h;
+      details = d;
+      networks = n;
       failure = r.collector === 'error' ? (r.error ?? 'Unknown error') : '';
     } catch (e) {
       if (ticket === asked) failure = String(e);
@@ -80,7 +94,7 @@
 
   $effect(() => {
     loading = true;
-    load(span.from, span.to, selected);
+    load(span.from, span.to, selected, network);
   });
 
   const getLive = () => api.getLive().then((l) => (live = l), () => (live = null));
@@ -89,7 +103,7 @@
     second: getLive,
     five: () => {
       today = iso(new Date());
-      load(span.from, span.to, selected);
+      load(span.from, span.to, selected, network);
       loadPlan();
     },
   });
@@ -104,7 +118,7 @@
   let toastTimer: ReturnType<typeof setTimeout>;
   async function save() {
     try {
-      toast = `Saved to ${await api.exportCsv(span.from, span.to)}`;
+      toast = `Saved to ${await api.exportCsv(span.from, span.to, network)}`;
     } catch (e) {
       toast = `Could not save the file: ${e}`;
     }
@@ -153,16 +167,28 @@
                 <Icon name="calendar" />{range.kind === 'day' ? shortDay(range.day) : 'Pick a day'}
               </button>
               {#if picking}
-                <Calendar day={span.to} {today} onclose={() => (picking = false)} onpick={(d) => { range = dayRange(d, today); picking = false; }} />
+                <Calendar day={span.to} {today} {network} onclose={() => (picking = false)} onpick={(d) => { range = dayRange(d, today); picking = false; }} />
               {/if}
             </div>
           </div>
+          {#if networks.length || network}
+            <Menu
+              label="Network"
+              value={network}
+              options={[
+                { value: null, label: 'All networks' },
+                ...networks.map((n) => ({ value: n.label, label: n.label })),
+                ...(network && !networks.some((n) => n.label === network) ? [{ value: network, label: network }] : []),
+              ]}
+              onpick={(n) => (network = n)}
+            />
+          {/if}
           <button class="btn square" title="Save this period as CSV" aria-label="Save this period as CSV" onclick={save}><Icon name="save" /></button>
         </nav>
 
         <div class={['summary', { loading }]}>
           <div class="headline">
-            <p class="total"><span>{parts(scope.rx + scope.tx)[0]}</span> {parts(scope.rx + scope.tx)[1]} <small>{when}</small></p>
+            <p class="total"><span>{parts(scope.rx + scope.tx)[0]}</span> {parts(scope.rx + scope.tx)[1]} <small>{when}{where}</small></p>
             <div class="remark">
               {#if selected}
                 <button class="scope" title="Show all apps" onclick={() => (selected = null)}>
@@ -191,7 +217,7 @@
 
         <div class={['history', { loading }]}>
           {#if scope.rx + scope.tx === 0}
-            <div class="empty"><p class="quiet">{selected ? `${selected} did not use the network` : 'Nothing was recorded'} {when}.</p></div>
+            <div class="empty"><p class="quiet">{selected ? `${selected} did not use the network` : 'Nothing was recorded'} {when}{where}.</p></div>
           {:else if single && !scope.hours.length}
             <div class="empty"><p class="quiet">Only the total was kept for this day, not the hours.</p></div>
           {:else if asTable}
@@ -203,14 +229,18 @@
 
         <PlanMeter {plan} {today} onedit={() => (editing = true)} />
       </div>
-      <AppList apps={report.apps} {selected} onselect={(name) => (selected = name)} />
+      {#if selected}
+        <AppDetails name={selected} icon={selectedIcon} details={history?.name === selected ? details : null} onclose={() => (selected = null)} />
+      {:else}
+        <AppList apps={report.apps} {selected} onselect={(name) => (selected = name)} />
+      {/if}
     </main>
   {/if}
   </div>
 </div>
 
 {#if editing}
-  <SettingsDialog onclose={() => (editing = false)} onsaved={() => { editing = false; loadPlan(); }} />
+  <SettingsDialog onclose={() => (editing = false)} onsaved={() => { editing = false; network = null; loadPlan(); load(span.from, span.to, selected, null); }} />
 {/if}
 <div class={['toast', { show: toast }]} role="status">{toast}</div>
 
@@ -220,7 +250,8 @@
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 37%); }
   .left { display: flex; flex-direction: column; min-height: 0; padding: 12px 24px 16px; }
   nav, .presets, .tools { display: flex; align-items: center; }
-  nav { justify-content: space-between; margin-left: -8px; }
+  nav { flex-wrap: wrap; gap: 6px; margin-left: -8px; }
+  .presets { margin-right: auto; }
   .presets { gap: 2px; }
   .pick { position: relative; }
   .loading { opacity: 0.6; transition: opacity 150ms 120ms; }

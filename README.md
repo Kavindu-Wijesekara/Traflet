@@ -8,12 +8,14 @@ For Fedora (and likely other Linux with cgroup v2 and BTF).
 - `traflet-ebpf`: kernel programs that count packet sizes per app. They never
   block or change traffic.
 - `traflet-collector`: a root service that reads the counters and saves daily
-  totals in `/var/lib/traflet/usage.db`.
+  totals in `/var/lib/traflet/usage.db`, along with the network used and each
+  program's path and working folder (never its command line).
 - `app`: the window (Tauri).
 - `widget`: the KDE Plasma panel widget, fed by `traflet-status`.
 - `traflet-core`: reading and totals shared by the window and the widget.
 
-The history is readable by every user account on the computer.
+The history, folder names included, is readable by every user account on the
+computer.
 
 ## Build
 
@@ -40,5 +42,7 @@ and Node:
 ## Limits
 
 - Totals read a little below a network card's own counter.
+- A program that ends within about 2 seconds may have no path or folder.
+- Wired networks are told apart only by their connection name.
 - Virtual machine traffic is not counted. Containers appear as one row.
 - Nothing is counted while the service is stopped.

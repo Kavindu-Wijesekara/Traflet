@@ -6,9 +6,10 @@ use aya::Ebpf;
 use aya::maps::{MapData, PerCpuHashMap};
 use aya::programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSock};
 use chrono::Timelike;
-use traflet_collector::account::{Accounts, Iface};
-use traflet_collector::collect::{self, Group};
+use traflet_collector::account::{Accounts, Iface, Origin};
+use traflet_collector::collect::{self, Group, Process};
 use traflet_collector::live::Live;
+use traflet_collector::networks::{self, Networks};
 use traflet_collector::store::Store;
 use traflet_collector::appkey::SHARED_LABEL;
 use traflet_common::{Key, Value};
@@ -18,6 +19,7 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,9 +29,11 @@ const DEFAULT_LIVE: &str = "/run/traflet/live.tsv";
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 const READ_EVERY: Duration = Duration::from_secs(2);
 const WRITE_EVERY: Duration = Duration::from_secs(30);
+/// Network names are asked for this often, as that starts a program.
+const NETWORKS_EVERY: Duration = Duration::from_secs(10);
 
-/// Bytes waiting to be written, by day, hour and app.
-type Pending = HashMap<(String, u8, String), (u64, u64)>;
+/// Bytes waiting to be written, by day, hour, app and origin.
+type Pending = HashMap<(String, u8, String, Origin), (u64, u64)>;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let given = std::env::args_os().nth(1).map(PathBuf::from);
@@ -57,6 +61,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut interfaces = HashMap::new();
     let mut processes = HashMap::new();
     let mut pending = Pending::new();
+    let mut networks = Networks::default();
+    let mut asked: Option<Instant> = None;
     let mut live = Live::default();
     let mut last_read = Instant::now();
     let mut written = Instant::now();
@@ -80,9 +86,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         walk(Path::new(CGROUP_ROOT), &own_netns, &mut groups);
         read_interfaces(&mut interfaces);
         read_processes(&rows, &mut processes);
+        if asked.is_none_or(|at| at.elapsed() >= NETWORKS_EVERY) {
+            read_networks(&mut networks);
+            asked = Some(Instant::now());
+        }
         let local = chrono::Local::now();
         let (today, hour) = (local.format("%Y-%m-%d").to_string(), local.hour() as u8);
-        let deltas = accounts.tick(&collect::samples(&rows, &groups, &interfaces, &processes));
+        let deltas = accounts.tick(&collect::samples(&rows, &groups, &interfaces, &processes, &networks));
         live.push(now_ms(), last_read.elapsed().as_millis().max(1) as u64, &deltas);
         last_read = Instant::now();
         // The graph is a convenience: failing to write it must not stop recording.
@@ -90,7 +100,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("could not write the live feed: {error}");
         }
         for delta in deltas {
-            let sum = pending.entry((today.clone(), hour, delta.app)).or_default();
+            let sum = pending.entry((today.clone(), hour, delta.app, delta.origin)).or_default();
             sum.0 += delta.rx;
             sum.1 += delta.tx;
         }
@@ -148,7 +158,7 @@ fn publish(path: &Path, text: &str) -> io::Result<()> {
 
 /// Saves what is pending. On failure it is kept for the next attempt.
 fn write(store: &Store, pending: &mut Pending) {
-    pending.retain(|(day, hour, app), (rx, tx)| match store.add(day, *hour, app, *rx, *tx) {
+    pending.retain(|(day, hour, app, origin), (rx, tx)| match store.add(day, *hour, app, origin, *rx, *tx) {
         Ok(()) => false,
         Err(error) => {
             eprintln!("could not save usage: {error}");
@@ -205,8 +215,8 @@ fn program_name(cgroup: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Looks up each new process's name once, while it is still running.
-fn read_processes(rows: &[(Key, Value)], found: &mut HashMap<u32, String>) {
+/// Looks up each new process once, while it is still running.
+fn read_processes(rows: &[(Key, Value)], found: &mut HashMap<u32, Process>) {
     let referred: HashSet<u32> = rows.iter().map(|(key, _)| key.tgid).collect();
     found.retain(|tgid, _| referred.contains(tgid));
     for (key, _) in rows {
@@ -220,7 +230,19 @@ fn read_processes(rows: &[(Key, Value)], found: &mut HashMap<u32, String>) {
                 Some((tool @ ("npm" | "npx"), _)) => tool,
                 _ => name,
             };
-            found.insert(key.tgid, name.to_string());
+            let link = |what: &str| {
+                fs::read_link(format!("/proc/{}/{what}", key.tgid))
+                    .ok()
+                    .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
+                    .unwrap_or_default()
+            };
+            let program = link("exe");
+            // Node calls its main thread "MainThread", which says nothing.
+            let name = match Path::new(&program).file_name() {
+                Some(file) if name == "MainThread" => file.to_string_lossy().into_owned(),
+                _ => name.to_string(),
+            };
+            found.insert(key.tgid, Process { name, folder: link("cwd"), program });
         }
     }
 }
@@ -234,6 +256,33 @@ fn read_interfaces(found: &mut HashMap<u32, Iface>) {
             continue;
         };
         found.insert(index, collect::host_iface(&card.file_name().to_string_lossy(), kind));
+    }
+}
+
+/// Refreshes each card's network name, from NetworkManager where it runs.
+/// Cards it does not know keep their device name.
+fn read_networks(found: &mut Networks) {
+    let named = Command::new("nmcli")
+        .args(["-t", "-f", "NAME,DEVICE", "connection", "show", "--active"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| networks::connections(&String::from_utf8_lossy(&out.stdout)))
+        .unwrap_or_default();
+    let name_of = |device: &str| named.get(device).cloned().unwrap_or_else(|| device.to_string());
+    for card in fs::read_dir("/sys/class/net").into_iter().flatten().flatten() {
+        let device = card.file_name().to_string_lossy().into_owned();
+        let index = fs::read_to_string(card.path().join("ifindex")).ok().and_then(|t| t.trim().parse().ok());
+        if let Some(index) = index {
+            found.cards.insert(index, name_of(&device));
+        }
+    }
+    let routes = fs::read_to_string("/proc/net/route").unwrap_or_default();
+    // Only real hardware has a "device" link, so a VPN's route is passed over.
+    let real = |device: &str| Path::new("/sys/class/net").join(device).join("device").exists();
+    // With no network at all, keep the last one for bytes not read yet.
+    if let Some(device) = networks::default_device(&routes, real) {
+        found.default = name_of(device);
     }
 }
 
@@ -279,7 +328,7 @@ mod tests {
     #[test]
     fn process_names_are_forgotten_once_no_counter_refers_to_them() {
         // Test servers come and go all day; their names must not pile up.
-        let mut found: HashMap<u32, String> = [(4_000_000_000, "gone".to_string())].into();
+        let mut found: HashMap<u32, Process> = [(4_000_000_000, Process::default())].into();
         read_processes(&[], &mut found);
         assert!(found.is_empty());
     }

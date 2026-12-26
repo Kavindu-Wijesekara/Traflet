@@ -40,7 +40,7 @@ mod tests {
     use super::*;
 
     fn delta(app: &str, rx: u64, tx: u64) -> Delta {
-        Delta { app: app.into(), rx, tx }
+        Delta { app: app.into(), rx, tx, origin: Default::default() }
     }
 
     #[test]

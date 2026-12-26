@@ -1,5 +1,6 @@
 //! Daily and hourly totals in SQLite. The collector is the only writer.
 
+use crate::account::Origin;
 use rusqlite::{Connection, Result, params};
 use std::path::Path;
 use std::time::Duration;
@@ -30,6 +31,18 @@ impl Store {
                  tx_bytes INTEGER NOT NULL,
                  PRIMARY KEY (day, hour, app)
              );
+             CREATE TABLE IF NOT EXISTS usage_detail (
+                 day TEXT NOT NULL,
+                 hour INTEGER NOT NULL,
+                 app TEXT NOT NULL,
+                 network TEXT NOT NULL,
+                 program TEXT NOT NULL,
+                 folder TEXT NOT NULL,
+                 unit TEXT NOT NULL,
+                 rx_bytes INTEGER NOT NULL,
+                 tx_bytes INTEGER NOT NULL,
+                 PRIMARY KEY (day, hour, app, network, program, folder, unit)
+             );
              CREATE TABLE IF NOT EXISTS heartbeat (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
                  ts INTEGER NOT NULL
@@ -38,9 +51,9 @@ impl Store {
         Ok(Store { conn })
     }
 
-    /// Adds to the day's and the hour's totals, both or neither. `day` and
+    /// Adds to the day's, the hour's and the detailed totals, all or none. `day` and
     /// `hour` are local time.
-    pub fn add(&self, day: &str, hour: u8, app: &str, rx: u64, tx: u64) -> Result<()> {
+    pub fn add(&self, day: &str, hour: u8, app: &str, from: &Origin, rx: u64, tx: u64) -> Result<()> {
         let change = self.conn.unchecked_transaction()?;
         change.execute(
             "INSERT INTO usage (day, app, rx_bytes, tx_bytes) VALUES (?1, ?2, ?3, ?4)
@@ -55,6 +68,14 @@ impl Store {
                  rx_bytes = rx_bytes + excluded.rx_bytes,
                  tx_bytes = tx_bytes + excluded.tx_bytes",
             params![day, hour, app, rx as i64, tx as i64],
+        )?;
+        change.execute(
+            "INSERT INTO usage_detail (day, hour, app, network, program, folder, unit, rx_bytes, tx_bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT (day, hour, app, network, program, folder, unit) DO UPDATE SET
+                 rx_bytes = rx_bytes + excluded.rx_bytes,
+                 tx_bytes = tx_bytes + excluded.tx_bytes",
+            params![day, hour, app, from.network, from.program, from.folder, from.unit, rx as i64, tx as i64],
         )?;
         change.commit()
     }
@@ -86,9 +107,9 @@ mod tests {
     fn adding_twice_sums_and_days_stay_separate() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("u.db")).unwrap();
-        store.add("2026-12-25", 9, "firefox", 10, 1).unwrap();
-        store.add("2026-12-25", 10, "firefox", 5, 2).unwrap();
-        store.add("2026-12-26", 9, "firefox", 7, 3).unwrap();
+        store.add("2026-12-25", 9, "firefox", &Origin::default(), 10, 1).unwrap();
+        store.add("2026-12-25", 10, "firefox", &Origin::default(), 5, 2).unwrap();
+        store.add("2026-12-26", 9, "firefox", &Origin::default(), 7, 3).unwrap();
         assert_eq!(
             rows(&store.conn),
             vec![
@@ -103,7 +124,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("u.db");
         let store = Store::open(&path).unwrap();
-        store.add("2026-12-26", 0, "firefox", 1, 1).unwrap();
+        store.add("2026-12-26", 0, "firefox", &Origin::default(), 1, 1).unwrap();
         store.heartbeat(100).unwrap();
         store.heartbeat(200).unwrap();
         let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -128,9 +149,9 @@ mod tests {
     fn hours_are_kept_apart_and_summed() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("u.db")).unwrap();
-        store.add("2026-12-26", 9, "firefox", 10, 1).unwrap();
-        store.add("2026-12-26", 9, "firefox", 5, 2).unwrap();
-        store.add("2026-12-26", 23, "firefox", 7, 3).unwrap();
+        store.add("2026-12-26", 9, "firefox", &Origin::default(), 10, 1).unwrap();
+        store.add("2026-12-26", 9, "firefox", &Origin::default(), 5, 2).unwrap();
+        store.add("2026-12-26", 23, "firefox", &Origin::default(), 7, 3).unwrap();
         assert_eq!(
             hourly(&store.conn),
             vec![
@@ -146,7 +167,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("u.db")).unwrap();
         store.conn.execute_batch("DROP TABLE usage_hourly").unwrap();
-        assert!(store.add("2026-12-26", 9, "firefox", 10, 1).is_err());
+        assert!(store.add("2026-12-26", 9, "firefox", &Origin::default(), 10, 1).is_err());
         assert_eq!(rows(&store.conn), vec![]);
     }
 
@@ -165,5 +186,24 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(rows(&store.conn).len(), 1);
         assert_eq!(hourly(&store.conn), vec![]);
+    }
+
+    #[test]
+    fn details_are_kept_by_network_program_and_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("u.db")).unwrap();
+        let shop = Origin { network: "Office".into(), program: "/usr/bin/node".into(), folder: "/srv/shop".into(), unit: String::new() };
+        let home = Origin { network: "Home".into(), ..shop.clone() };
+        store.add("2026-12-26", 9, "node", &shop, 10, 1).unwrap();
+        store.add("2026-12-26", 9, "node", &shop, 5, 1).unwrap();
+        store.add("2026-12-26", 9, "node", &home, 3, 0).unwrap();
+        let mut stmt = store.conn.prepare("SELECT network, folder, rx_bytes, tx_bytes FROM usage_detail ORDER BY network").unwrap();
+        let got: Vec<(String, String, i64, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(got, [("Home".into(), "/srv/shop".into(), 3, 0), ("Office".into(), "/srv/shop".into(), 15, 2)]);
+        assert_eq!(rows(&store.conn), [("2026-12-26".into(), "node".into(), 18, 2)]);
     }
 }

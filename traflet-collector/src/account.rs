@@ -10,11 +10,24 @@ pub enum Iface {
     Physical,
 }
 
+/// Where some traffic happened, and what made it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Origin {
+    /// Connection name of the card it used.
+    pub network: String,
+    /// The process's executable and working folder, when it could be read.
+    pub program: String,
+    pub folder: String,
+    /// The service, for apps that lump several together.
+    pub unit: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Sample {
     pub key: Key,
     pub app: String,
     pub total: Value,
+    pub origin: Origin,
     pub iface: Iface,
     pub vpn_carrier: bool,
 }
@@ -24,6 +37,7 @@ pub struct Delta {
     pub app: String,
     pub rx: u64,
     pub tx: u64,
+    pub origin: Origin,
 }
 
 #[derive(Default)]
@@ -32,7 +46,8 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    /// Returns one delta per app that grew since the last tick, sorted by app.
+    /// Returns one delta per app and origin that grew since the last tick, sorted
+    /// by both.
     pub fn tick(&mut self, samples: &[Sample]) -> Vec<Delta> {
         let mut grown = Vec::new();
         let mut seen = HashMap::with_capacity(samples.len());
@@ -52,16 +67,19 @@ impl Accounts {
 
         // Tunnelled bytes are already counted under the app that sent them.
         let tunnel_used = grown.iter().any(|(s, ..)| !s.vpn_carrier && s.iface == Iface::Tunnel);
-        let mut by_app: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+        let mut by_app: BTreeMap<(&str, &Origin), (u64, u64)> = BTreeMap::new();
         for (s, rx, tx) in grown {
             if s.vpn_carrier && tunnel_used {
                 continue;
             }
-            let total = by_app.entry(&s.app).or_default();
+            let total = by_app.entry((&s.app, &s.origin)).or_default();
             total.0 += rx;
             total.1 += tx;
         }
-        by_app.into_iter().map(|(app, (rx, tx))| Delta { app: app.into(), rx, tx }).collect()
+        by_app
+            .into_iter()
+            .map(|((app, origin), (rx, tx))| Delta { app: app.into(), rx, tx, origin: origin.clone() })
+            .collect()
     }
 }
 
@@ -74,13 +92,14 @@ mod tests {
             key: Key { cgroup_id: id, ifindex: iface as u32, flags: 0, comm: [0; 16], tgid: 0, _pad: 0 },
             app: app.into(),
             total: Value { rx, tx },
+            origin: Origin::default(),
             iface,
             vpn_carrier: app == "warp",
         }
     }
 
     fn d(app: &str, rx: u64, tx: u64) -> Delta {
-        Delta { app: app.into(), rx, tx }
+        Delta { app: app.into(), rx, tx, origin: Origin::default() }
     }
 
     #[test]
@@ -119,5 +138,19 @@ mod tests {
         // Tunnel idle: only the service's new bytes count, not the dropped ones.
         let got = a.tick(&[s(1, "ff", 100, 10, Iface::Tunnel), s(2, "warp", 125, 12, Iface::Physical)]);
         assert_eq!(got, vec![d("warp", 5, 0)]);
+    }
+
+    #[test]
+    fn the_same_app_on_two_networks_stays_apart() {
+        let home = Origin { network: "Home".into(), ..Origin::default() };
+        let office = Origin { network: "Office".into(), ..Origin::default() };
+        let mut one = s(1, "firefox", 10, 1, Iface::Physical);
+        one.origin = home.clone();
+        let mut two = s(2, "firefox", 20, 2, Iface::Physical);
+        two.origin = office.clone();
+        let mut three = s(3, "firefox", 5, 0, Iface::Physical);
+        three.origin = home.clone();
+        let got = Accounts::default().tick(&[one, two, three]);
+        assert_eq!(got.iter().map(|d| (d.origin.clone(), d.rx)).collect::<Vec<_>>(), [(home, 15), (office, 20)]);
     }
 }

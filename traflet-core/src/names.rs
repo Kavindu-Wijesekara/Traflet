@@ -51,6 +51,8 @@ impl Names {
             Some((tool @ ("npm" | "npx"), _)) => tool,
             _ => key,
         };
+        // Node's main thread, recorded before the program name was used.
+        let key = if key == "MainThread" { "node" } else { key };
         self.entries
             .get(key)
             .cloned()
