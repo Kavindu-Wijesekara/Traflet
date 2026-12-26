@@ -1,5 +1,6 @@
 <script lang="ts">
   import { bytes, parts } from '../lib/format';
+  import { prefs } from '../lib/prefs.svelte';
   import type { CollectorState, Live } from '../lib/types';
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
@@ -23,7 +24,7 @@
   }
 </script>
 
-<section class="live" aria-label="Live speed">
+<section class={['live', { flat: live && prefs.hideGraph }]} aria-label="Live speed">
   {#if live}
     <header>
       {#each [['down', 'Download', now?.down ?? 0], ['up', 'Upload', now?.up ?? 0]] as const as [dir, label, value]}
@@ -47,7 +48,7 @@
         </ul>
       </div>
     </header>
-    <div class="plot"><LiveGraph {live} /></div>
+    {#if !prefs.hideGraph}<div class="plot"><LiveGraph {live} /></div>{/if}
   {:else if off}
     <div class="message" role="status">
       <h1>{collector === 'never_ran' ? 'Traflet has not recorded anything yet' : 'Recording has stopped'}</h1>
@@ -71,11 +72,11 @@
     display: flex;
     flex-direction: column;
     /* Short windows take the space from here, not from the history. */
-    height: clamp(190px, 100vh - 445px, 292px);
+    height: clamp(190px, 100vh - 485px, 292px);
     flex: none;
     background: var(--sky);
   }
-  header { display: flex; gap: 36px; padding: 18px 24px 12px; }
+  header { display: flex; gap: 36px; padding: 8px 24px 12px; }
   .label { display: flex; align-items: center; gap: 5px; color: var(--ink-2); font-size: 13px; }
   .speed { min-width: 138px; }
   .value {
@@ -105,4 +106,5 @@
     li:nth-child(n + 2) { display: none; }
     .value { font-size: 26px; }
   }
+  .live.flat { height: auto; border-bottom: 1px solid var(--line); }
 </style>

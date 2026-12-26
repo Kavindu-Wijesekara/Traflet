@@ -1,5 +1,9 @@
 <script lang="ts">
   import { api } from '../lib/api';
+  import { gigas, limitBytes } from '../lib/format';
+  import { keepPrefs, prefs } from '../lib/prefs.svelte';
+  import { setPrefs, theme } from '../lib/theme.svelte';
+  import { MODES, PALETTES, THEMES } from '../lib/themes';
   import type { Settings } from '../lib/types';
 
   let { onclose, onsaved }: { onclose: () => void; onsaved: () => void } = $props();
@@ -9,12 +13,29 @@
   let resetDay = $state<number | null>(1);
   let ready = $state(false);
   let error = $state('');
+  // The bytes behind the number in the limit field.
+  let exact: number | null = null;
+
+  // Changes show at once. Closing without saving puts these back.
+  const before = { ...prefs };
+  function close() {
+    setPrefs(before);
+    onclose();
+  }
+
+  function units(binary: boolean) {
+    exact = limitBytes(limit, exact);
+    setPrefs({ binary });
+    limit = exact === null ? null : gigas(exact);
+  }
 
   $effect(() => {
-    dialog.showModal();
+    // Not modal: the window's own buttons above have to keep working.
+    dialog.show();
     api.getSettings().then(
       (s: Settings) => {
-        limit = s.limit_bytes ? s.limit_bytes / 1e9 : null;
+        exact = s.limit_bytes;
+        limit = exact ? gigas(exact) : null;
         resetDay = s.reset_day;
         ready = true;
       },
@@ -24,11 +45,16 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    keepPrefs();
+    Object.assign(before, prefs);
     try {
-      await api.saveSettings({
-        limit_bytes: limit ? Math.round(limit * 1e9) : null,
-        reset_day: Math.min(28, Math.max(1, Math.round(resetDay ?? 1))),
-      });
+      // Unread settings are left alone.
+      if (ready) {
+        await api.saveSettings({
+          limit_bytes: limitBytes(limit, exact),
+          reset_day: Math.min(28, Math.max(1, Math.round(resetDay ?? 1))),
+        });
+      }
       onsaved();
     } catch (e) {
       error = `Could not save: ${e}`;
@@ -36,37 +62,90 @@
   }
 </script>
 
-<dialog bind:this={dialog} {onclose} aria-labelledby="limit-title">
+<svelte:window onkeydown={(e) => e.key === 'Escape' && dialog.close()} />
+
+<div class="backdrop"></div>
+<dialog bind:this={dialog} onclose={close} aria-labelledby="settings-title">
   <form onsubmit={save}>
-    <h2 id="limit-title">Monthly limit</h2>
+    <h2 id="settings-title">Settings</h2>
+    <h3>Monthly limit</h3>
     <p class="quiet">Traflet shows how much is left and when you are likely to run out. It never blocks anything.</p>
     <label>
       <span>Data included each month</span>
-      <span class="field"><input type="number" min="0" step="any" placeholder="No limit" bind:value={limit} disabled={!ready} /> GB</span>
+      <span class="field"><input type="number" min="0" step="any" placeholder="No limit" bind:value={limit} disabled={!ready} /> {prefs.binary ? 'GiB' : 'GB'}</span>
     </label>
     <label>
       <span>Starts again on day <small class="quiet">1 to 28</small></span>
       <span class="field"><input type="number" min="1" max="28" step="1" required bind:value={resetDay} disabled={!ready} /></span>
+    </label>
+
+    <h3>Appearance</h3>
+    <fieldset>
+      <legend>Mode</legend>
+      <div class="modes">
+        {#each MODES as m (m.id)}
+          <label class="choice"><input type="radio" name="mode" checked={prefs.mode === m.id} onchange={() => setPrefs({ mode: m.id })} /> {m.label}</label>
+        {/each}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Theme</legend>
+      <div class="themes">
+        {#each THEMES as t (t.id)}
+          {const v = $derived(PALETTES[t.id][theme.dark ? 'dark' : 'light'].vars)}
+          <label class="swatch">
+            <input class="hidden-text" type="radio" name="theme" checked={prefs.theme === t.id} onchange={() => setPrefs({ theme: t.id })} />
+            <span class="sample" style:background={v.ground} aria-hidden="true">
+              <i style:background={v.down}></i><i style:background={v.up}></i>
+            </span>
+            <span>{t.label}</span>
+          </label>
+        {/each}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Units</legend>
+      <label class="choice"><input type="radio" name="units" checked={!prefs.binary} onchange={() => units(false)} /> Decimal <small class="quiet">KB, MB; 1000</small></label>
+      <label class="choice"><input type="radio" name="units" checked={prefs.binary} onchange={() => units(true)} /> Binary <small class="quiet">KiB, MiB; 1024</small></label>
+    </fieldset>
+    <label class="choice">
+      <input type="checkbox" checked={prefs.hideGraph} onchange={(e) => setPrefs({ hideGraph: e.currentTarget.checked })} /> Hide the live graph
     </label>
     {#if error}<p role="alert">{error}</p>{/if}
     <footer>
       {#if limit}<button type="button" class="btn" onclick={() => (limit = null)}>Remove limit</button>{/if}
       <span></span>
       <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
-      <button class="btn solid" disabled={!ready}>Save</button>
+      <button class="btn solid" disabled={!ready && !error}>Save</button>
     </footer>
   </form>
 </dialog>
 
 <style>
   dialog { width: 420px; max-width: calc(100vw - 32px); padding: 24px; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: var(--lift); }
-  dialog::backdrop { background: rgb(8 15 30 / 0.45); }
+  /* Centred below the title bar. */
+  dialog { position: fixed; inset: 40px 0 0; z-index: 31; height: fit-content; max-height: calc(100% - 64px); overflow: auto; }
+  .backdrop { position: fixed; inset: 40px 0 0; z-index: 30; background: rgb(8 15 30 / 0.3); }
   h2 { font: 700 21px/1.3 var(--display); margin-bottom: 4px; }
-  label { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; font-weight: 500; }
+  h3 { margin: 18px 0 2px; font: 700 16px/1.3 var(--display); }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; font-weight: 500; }
+  fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+  legend { padding: 0; font-weight: 500; }
+  .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+  .swatch { flex-direction: column; gap: 4px; margin: 0; padding: 5px 2px; border-radius: 11px; font-size: 12px; text-align: center; white-space: nowrap; cursor: pointer; }
+  .swatch:hover { background: var(--hover); }
+  .swatch:has(:checked) { background: var(--picked); box-shadow: inset 0 0 0 2px var(--ink); }
+  .swatch:has(:focus-visible) { outline: 2px solid var(--down); }
+  .sample { display: flex; align-items: flex-end; justify-content: center; gap: 3px; width: 100%; max-width: 96px; height: 34px; padding-bottom: 6px; border: 1px solid var(--line-strong); border-radius: 8px; }
+  .modes { display: flex; flex-wrap: wrap; column-gap: 18px; }
+  .sample i { width: 7px; height: 18px; border-radius: 2px; }
+  .sample i + i { height: 10px; }
+  .choice { justify-content: flex-start; gap: 9px; margin-top: 8px; font-weight: 400; }
+  .choice input { accent-color: var(--down); }
   small { font-weight: 400; margin-left: 4px; }
   .field { display: flex; align-items: center; gap: 8px; width: 140px; }
-  input { width: 100%; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); user-select: text; }
+  input[type='number'] { width: 100%; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); user-select: text; }
   [role='alert'] { margin-top: 14px; }
-  footer { display: flex; gap: 8px; margin-top: 26px; }
+  footer { display: flex; gap: 8px; margin-top: 20px; }
   footer span { flex: 1; }
 </style>

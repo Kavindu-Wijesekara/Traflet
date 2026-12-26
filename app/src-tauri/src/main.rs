@@ -2,6 +2,7 @@
 //! all reading happens in `traflet-core`.
 
 mod files;
+mod frames;
 
 use traflet_core::{Core, History, Live, Paths, Plan, Report, Settings};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -60,6 +61,12 @@ fn since_epoch() -> Duration {
 }
 
 fn main() {
+    // WebKit's DMA-BUF renderer costs about 60 MB more here. The compositing
+    // switch is deliberately left alone: turning that off costs far more CPU.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: first thing in `main`, before GTK, WebKit or any thread exists.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     tauri::Builder::default()
         // Opening Traflet again, for example from the panel widget, brings
         // the open window forward.
@@ -70,6 +77,7 @@ fn main() {
             }
         }))
         .manage(Core::new(Paths::from_env()))
+        .manage(frames::Frames::default())
         .invoke_handler(tauri::generate_handler![
             get_report,
             get_app_history,
@@ -78,7 +86,8 @@ fn main() {
             save_settings,
             get_plan,
             export_csv,
-            get_icon
+            get_icon,
+            frames::window_shown
         ])
         .run(tauri::generate_context!())
         .expect("could not open the Traflet window");

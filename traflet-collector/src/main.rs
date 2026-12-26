@@ -12,7 +12,7 @@ use traflet_collector::live::Live;
 use traflet_collector::store::Store;
 use traflet_collector::appkey::SHARED_LABEL;
 use traflet_common::{Key, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -207,6 +207,8 @@ fn program_name(cgroup: &Path) -> String {
 
 /// Looks up each new process's name once, while it is still running.
 fn read_processes(rows: &[(Key, Value)], found: &mut HashMap<u32, String>) {
+    let referred: HashSet<u32> = rows.iter().map(|(key, _)| key.tgid).collect();
+    found.retain(|tgid, _| referred.contains(tgid));
     for (key, _) in rows {
         if key.tgid == 0 || found.contains_key(&key.tgid) {
             continue;
@@ -272,5 +274,13 @@ mod tests {
         assert_eq!(fs::metadata(&victim).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!fs::symlink_metadata(&path).unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&path).unwrap(), "feed");
+    }
+
+    #[test]
+    fn process_names_are_forgotten_once_no_counter_refers_to_them() {
+        // Test servers come and go all day; their names must not pile up.
+        let mut found: HashMap<u32, String> = [(4_000_000_000, "gone".to_string())].into();
+        read_processes(&[], &mut found);
+        assert!(found.is_empty());
     }
 }

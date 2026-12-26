@@ -8,12 +8,13 @@ Item {
     id: graph
 
     property var points: []
+    property bool binary: false
     property color downColor
     property color upColor
     property real lineWidth: 2
     property real fillOpacity: 0.25
 
-    readonly property real scaleTop: Logic.axisTop(Logic.peak(points))
+    readonly property real scaleTop: Logic.axisTop(Logic.peak(points), binary)
 
     component Series: Shape {
         id: series

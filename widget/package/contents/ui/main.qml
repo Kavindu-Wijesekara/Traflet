@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as Plasma5Support
 import org.kde.kirigami as Kirigami
 
@@ -36,14 +37,27 @@ PlasmoidItem {
         return i18n("Traflet could not read its data.");
     }
 
-    readonly property color downColor: Kirigami.Theme.highlightColor
-    readonly property color upColor: Kirigami.Theme.positiveTextColor
+    readonly property bool binary: Plasmoid.configuration.binaryUnits
+    // For the popup and desktop. Empty entries mean Plasma's colour.
+    readonly property var colors: Logic.theme(Plasmoid.configuration.theme, Plasmoid.configuration.mode,
+        Logic.isDark(String(Kirigami.Theme.backgroundColor)),
+        String(Plasmoid.configuration.customDown), String(Plasmoid.configuration.customUp))
+    readonly property color downColor: colors.down || Kirigami.Theme.highlightColor
+    readonly property color upColor: colors.up || Kirigami.Theme.positiveTextColor
+
+    property bool onDesktop: Plasmoid.formFactor === PlasmaCore.Types.Planar
+    // A fixed theme or a translucent one draws its own background on the desktop.
+    readonly property bool ownBackground: onDesktop && (colors.bg !== "" || Plasmoid.configuration.translucent)
+    Plasmoid.backgroundHints: ownBackground ? PlasmaCore.Types.NoBackground : PlasmaCore.Types.DefaultBackground
 
     function openApp() {
         launcher.connectSource(appCommand);
         root.expanded = false;
     }
 
+    // On the desktop the full view adapts to any size, so never fall back to the
+    // panel item there.
+    preferredRepresentation: onDesktop ? fullRepresentation : null
     switchWidth: Kirigami.Units.gridUnit * 14
     switchHeight: Kirigami.Units.gridUnit * 14
 
@@ -53,8 +67,8 @@ PlasmoidItem {
             return problem;
         if (status === null)
             return i18n("Waiting for data");
-        return i18n("Download %1, upload %2", Logic.speed(down), Logic.speed(up)) + "\n"
-            + i18n("Today: %1 down, %2 up", Logic.bytes(status.today_rx), Logic.bytes(status.today_tx));
+        return i18n("Download %1, upload %2", Logic.speed(down, binary), Logic.speed(up, binary)) + "\n"
+            + i18n("Today: %1 down, %2 up", Logic.bytes(status.today_rx, binary), Logic.bytes(status.today_tx, binary));
     }
 
     compactRepresentation: CompactRepresentation {

@@ -16,6 +16,14 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+# Recording gives way to everything else. The kernel keeps counting while this
+# waits, so a delay loses nothing.
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+# Normal use is under 50 MB, the kernel's counter tables included.
+MemoryHigh=96M
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target

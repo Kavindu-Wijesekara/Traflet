@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { addDays, longDay, monthGrid, monthName } from '../lib/dates';
   import { bytes } from '../lib/format';
+  import { theme } from '../lib/theme.svelte';
   import Icon from './Icon.svelte';
 
   let { day, today, onpick, onclose }: {
@@ -32,7 +33,7 @@
   });
 
   // Square root, so that one heavy day does not wash out the others.
-  const tint = (d: string) => (totals[d] ? 8 + 47 * Math.sqrt(totals[d] / largest) : 0);
+  const tint = (d: string) => (totals[d] ? 8 + (theme.heat - 8) * Math.sqrt(totals[d] / largest) : 0);
 
   function outside(e: PointerEvent) {
     if (!root.parentElement!.contains(e.target as Node)) onclose();
@@ -64,7 +65,7 @@
     {/each}
   </div>
   <footer class="quiet">
-    {hovered && hovered <= today ? `${longDay(hovered)}: ${bytes(totals[hovered] ?? 0)}` : 'Darker blue means more data used'}
+    {hovered && hovered <= today ? `${longDay(hovered)}: ${bytes(totals[hovered] ?? 0)}` : 'A stronger colour means more data used'}
   </footer>
 </div>
 

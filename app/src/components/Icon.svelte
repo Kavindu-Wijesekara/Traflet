@@ -9,6 +9,9 @@
     gear: 'M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14M10.5 2.5v4M5.5 9.5v4',
     search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.7 10.7 14 14',
     close: 'm4 4 8 8M12 4l-8 8',
+    minimize: 'M3.5 8h9',
+    maximize: 'M3.5 3.5h9v9h-9z',
+    restore: 'M3.5 6h6.5v6.5H3.5zM6 6V3.5h6.5V10H10',
     table: 'M2.5 3h11v10h-11zM2.5 6.5h11M2.5 9.7h11M7 3v10',
     alert: 'M8 2 14.5 13.5h-13ZM8 6.5v3.2M8 11.6v.1',
   };

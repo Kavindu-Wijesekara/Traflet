@@ -12,6 +12,8 @@ RowLayout {
     property string detail
     property real share: -1
     property color barColor: Kirigami.Theme.highlightColor
+    property color ink: Kirigami.Theme.textColor
+    property string dim
 
     spacing: Kirigami.Units.smallSpacing
 
@@ -31,13 +33,15 @@ RowLayout {
             PlasmaComponents.Label {
                 Layout.fillWidth: true
                 text: row.name
+                color: row.ink
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
             }
             PlasmaComponents.Label {
                 text: row.detail
+                color: row.dim || row.ink
                 font: Kirigami.Theme.smallFont
-                opacity: 0.75
+                opacity: row.dim ? 1 : 0.75
             }
         }
         Rectangle {
@@ -45,7 +49,7 @@ RowLayout {
             Layout.preferredHeight: 3
             visible: row.share >= 0
             radius: height / 2
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+            color: Qt.alpha(row.ink, 0.1)
 
             Rectangle {
                 width: parent.width * Math.max(0, Math.min(1, row.share))

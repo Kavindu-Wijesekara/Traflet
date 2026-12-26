@@ -14,20 +14,39 @@ MouseArea {
     required property var widget
 
     readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
-    // Two rows need this much panel height to stay readable.
-    readonly property bool stacked: vertical || height >= Kirigami.Theme.smallFont.pixelSize * 2.3
-    readonly property real textSize: {
-        if (vertical)
-            return Kirigami.Theme.smallFont.pixelSize;
-        const rows = stacked ? 2 : 1;
-        return Math.max(8, Math.min(Kirigami.Theme.defaultFont.pixelSize,
-                                    Math.floor(height / rows * 0.72)));
+    readonly property var config: Plasmoid.configuration
+    readonly property bool downOnly: config.panelStyle === "down"
+    readonly property bool arrows: config.panelArrows
+    readonly property real scaling: config.textScale / 100
+    readonly property bool stacked: Logic.stacked(config.panelStyle, vertical, height,
+                                                  Kirigami.Theme.smallFont.pixelSize)
+    readonly property real textSize: vertical
+        ? Math.round(Kirigami.Theme.smallFont.pixelSize * scaling)
+        : Logic.textSize(Kirigami.Theme.defaultFont.pixelSize, height, stacked && !downOnly ? 2 : 1, scaling)
+    // Without arrows the colour is what tells the two apart.
+    readonly property color plainText: Kirigami.Theme.textColor
+
+    // The panel's background is Plasma's, so the mode does not apply here: a
+    // theme's colours are picked for the panel and moved as far as needed to
+    // read on it.
+    readonly property var panelColors: Logic.theme(config.theme, "system",
+        Logic.isDark(String(Kirigami.Theme.backgroundColor)),
+        String(config.customDown), String(config.customUp))
+    function onPanel(color, plasma) {
+        if (color === "")
+            return plasma;
+        return config.theme === "custom" ? color
+            : Logic.readable(color, String(Kirigami.Theme.backgroundColor));
     }
+    readonly property color downColor: onPanel(panelColors.down, Kirigami.Theme.highlightColor)
+    readonly property color upColor: onPanel(panelColors.up, Kirigami.Theme.positiveTextColor)
+
     // Room for the widest reading, so the panel does not shift as speeds change.
     readonly property real valueWidth: Math.ceil(widest.advanceWidth)
-    readonly property real arrowWidth: Math.ceil(arrow.advanceWidth) + Kirigami.Units.smallSpacing
-    readonly property real contentWidth: (arrowWidth + valueWidth) * (stacked ? 1 : 2)
-        + (stacked ? 0 : Kirigami.Units.largeSpacing) + Kirigami.Units.smallSpacing * 2
+    readonly property real arrowWidth: arrows ? Math.ceil(arrow.advanceWidth) + Kirigami.Units.smallSpacing : 0
+    readonly property bool pair: !stacked && !downOnly
+    readonly property real contentWidth: (arrowWidth + valueWidth) * (pair ? 2 : 1)
+        + (pair ? Kirigami.Units.largeSpacing : 0) + Kirigami.Units.smallSpacing * 2
 
     Layout.minimumWidth: vertical ? 0 : contentWidth
     Layout.preferredWidth: vertical ? -1 : contentWidth
@@ -46,7 +65,7 @@ MouseArea {
         id: widest
         font.pixelSize: compact.textSize
         font.features: { "tnum": 1 }
-        text: "999 KB/s"
+        text: compact.widget.binary ? "1023 KiB/s" : "999 KB/s"
     }
     TextMetrics {
         id: arrow
@@ -57,10 +76,12 @@ MouseArea {
     SpeedGraph {
         anchors.fill: parent
         anchors.margins: 1
-        visible: compact.widget.live
-        points: compact.widget.points
-        downColor: compact.widget.downColor
-        upColor: compact.widget.upColor
+        visible: compact.widget.live && compact.config.panelGraph
+        binary: compact.widget.binary
+        // Nothing to work out while the graph is switched off.
+        points: visible ? compact.widget.points : []
+        downColor: compact.downColor
+        upColor: compact.upColor
         lineWidth: 1
         fillOpacity: 0.3
         opacity: 0.35
@@ -77,7 +98,7 @@ MouseArea {
 
         PlasmaComponents.Label {
             // A vertical panel has no room beside the figure, so the arrow joins it.
-            visible: !compact.vertical
+            visible: !compact.vertical && compact.arrows
             text: reading.glyph
             color: reading.color
             font.pixelSize: compact.textSize
@@ -88,9 +109,10 @@ MouseArea {
             Layout.preferredWidth: compact.vertical ? -1 : compact.valueWidth
             // A vertical panel is too narrow for units in full.
             text: !compact.widget.live ? "\u2013"
-                : compact.vertical ? reading.glyph + Logic.bytes(reading.value).replace(/ |B$/g, "")
-                : Logic.speed(reading.value)
-            color: compact.vertical ? reading.color : Kirigami.Theme.textColor
+                : compact.vertical ? (compact.arrows ? reading.glyph : "")
+                    + Logic.short(reading.value, compact.widget.binary)
+                : Logic.speed(reading.value, compact.widget.binary)
+            color: compact.vertical || !compact.arrows ? reading.color : compact.plainText
             font.pixelSize: compact.textSize
             font.features: { "tnum": 1 }
             fontSizeMode: Text.HorizontalFit
@@ -111,13 +133,14 @@ MouseArea {
             Layout.fillWidth: true
             glyph: "\u2193"
             value: compact.widget.down
-            color: compact.widget.downColor
+            color: compact.downColor
         }
         Reading {
             Layout.fillWidth: true
+            visible: !compact.downOnly
             glyph: "\u2191"
             value: compact.widget.up
-            color: compact.widget.upColor
+            color: compact.upColor
         }
     }
 }

@@ -8,9 +8,12 @@
   import LivePanel from './components/LivePanel.svelte';
   import PlanMeter from './components/PlanMeter.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
+  import TitleBar from './components/TitleBar.svelte';
   import { api } from './lib/api';
   import { addDays, dayRange, iso, longDay, mediumDay, resolve, shortDay, type Range } from './lib/dates';
   import { bytes, parts } from './lib/format';
+  import { shell, view } from './lib/shell.svelte';
+  import { ticker } from './lib/ticker';
   import type { History, Live, Plan, Report } from './lib/types';
   import { peak, topApp } from './lib/words';
 
@@ -80,20 +83,22 @@
     load(span.from, span.to, selected);
   });
 
-  $effect(() => {
-    loadPlan();
-    const everySecond = setInterval(() => {
-      if (document.hidden) return;
-      api.getLive().then((l) => (live = l), () => (live = null));
-    }, 1000);
-    api.getLive().then((l) => (live = l), () => {});
-    const everyFive = setInterval(() => {
-      if (document.hidden) return;
+  const getLive = () => api.getLive().then((l) => (live = l), () => (live = null));
+  const beat = ticker(shell.shown, {
+    shown: (visible) => (view.shown = visible),
+    second: getLive,
+    five: () => {
       today = iso(new Date());
       load(span.from, span.to, selected);
       loadPlan();
-    }, 5000);
-    return () => { clearInterval(everySecond); clearInterval(everyFive); };
+    },
+  });
+
+  $effect(() => {
+    loadPlan();
+    getLive();
+    const timer = setInterval(beat, 1000);
+    return () => clearInterval(timer);
   });
 
   let toastTimer: ReturnType<typeof setTimeout>;
@@ -112,9 +117,16 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !picking && !editing) selected = null; }} />
+<svelte:window
+  onkeydown={(e) => { if (e.key === 'Escape' && !picking && !editing) selected = null; }}
+  onfocus={() => beat(true)}
+/>
+<svelte:document onvisibilitychange={() => beat()} />
 
 <div class="window">
+  <TitleBar onsettings={() => (editing = true)} />
+  <!-- The title bar stays usable while the settings are open. -->
+  <div class="content" inert={editing}>
   <LivePanel {live} collector={report?.collector ?? null} />
 
   {#if failure}
@@ -194,6 +206,7 @@
       <AppList apps={report.apps} {selected} onselect={(name) => (selected = name)} />
     </main>
   {/if}
+  </div>
 </div>
 
 {#if editing}
@@ -203,6 +216,7 @@
 
 <style>
   .window { display: flex; flex-direction: column; height: 100%; }
+  .content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 37%); }
   .left { display: flex; flex-direction: column; min-height: 0; padding: 12px 24px 16px; }
   nav, .presets, .tools { display: flex; align-items: center; }
@@ -237,6 +251,7 @@
   @media (max-width: 860px) {
     .window { height: auto; min-height: 100%; }
     main { display: block; }
+    .content { display: block; flex: none; }
     .history { height: 230px; flex: none; }
   }
 </style>

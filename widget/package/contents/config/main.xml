@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="mode" type="String"><default>system</default></entry>
+    <entry name="theme" type="String"><default>system</default></entry>
+    <entry name="customDown" type="Color"><default>#3d95f5</default></entry>
+    <entry name="customUp" type="Color"><default>#e85d9e</default></entry>
+    <entry name="binaryUnits" type="Bool"><default>false</default></entry>
+
+    <entry name="panelStyle" type="String"><default>auto</default></entry>
+    <entry name="panelGraph" type="Bool"><default>true</default></entry>
+    <entry name="panelArrows" type="Bool"><default>true</default></entry>
+    <entry name="textScale" type="Int"><default>100</default><min>70</min><max>150</max></entry>
+
+    <entry name="showGraph" type="Bool"><default>true</default></entry>
+    <entry name="showToday" type="Bool"><default>true</default></entry>
+    <entry name="showPlan" type="Bool"><default>true</default></entry>
+    <entry name="showNow" type="Bool"><default>true</default></entry>
+    <entry name="showTop" type="Bool"><default>true</default></entry>
+    <entry name="appCount" type="Int"><default>5</default><min>1</min><max>5</max></entry>
+    <entry name="translucent" type="Bool"><default>false</default></entry>
+    <entry name="backgroundOpacity" type="Int"><default>70</default><min>0</min><max>100</max></entry>
+  </group>
+</kcfg>

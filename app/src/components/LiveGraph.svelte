@@ -1,6 +1,8 @@
 <script lang="ts">
   import { extents, tangents, valueAt, type XY } from '../lib/curve';
   import { bytes, tick, ticks } from '../lib/format';
+  import { prefs } from '../lib/prefs.svelte';
+  import { view } from '../lib/shell.svelte';
   import { theme } from '../lib/theme.svelte';
   import type { Live } from '../lib/types';
 
@@ -34,7 +36,7 @@
   });
 
   const colors = $derived.by(() => {
-    void theme.dark;
+    void theme.name;
     const css = getComputedStyle(document.documentElement);
     const get = (name: string) => css.getPropertyValue(name).trim();
     return { down: get('--down'), up: get('--up'), ink: get('--ink'), ink2: get('--ink-2'), line: get('--line-strong'), sky: get('--sky') };
@@ -162,7 +164,9 @@
 
   $effect(() => {
     // Redraw at once on new data, size, colours or pointer; then keep scrolling.
-    void [series, colors, width, height, pointer];
+    void [series, colors, width, height, pointer, prefs.binary];
+    // Nothing is drawn while the window is minimized or hidden.
+    if (!view.shown) return;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     draw(still);
     if (still) return;

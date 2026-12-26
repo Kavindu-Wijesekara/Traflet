@@ -1,281 +1,125 @@
 import QtQuick
 import QtQuick.Layouts
+import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.kirigami as Kirigami
 
-import "../code/logic.js" as Logic
-
+// The panel popup, or the whole widget when it sits on the desktop.
 PlasmaExtras.Representation {
-    id: popup
+    id: full
 
     required property var widget
 
-    readonly property var status: widget.status
-    readonly property var points: widget.points
-    readonly property var nowApps: widget.nowApps
-    readonly property var todayApps: status ? status.today : []
-    readonly property var plan: status ? status.plan : null
-    readonly property string planState: Logic.planState(plan)
+    readonly property var config: Plasmoid.configuration
+    readonly property bool desktop: widget.onDesktop
+    readonly property var colors: widget.colors
+    readonly property bool fixedColors: colors.bg !== ""
+    readonly property color ink: colors.text || Kirigami.Theme.textColor
 
-    Layout.minimumWidth: Kirigami.Units.gridUnit * 18
-    Layout.minimumHeight: Kirigami.Units.gridUnit * 20
+    Layout.minimumWidth: Kirigami.Units.gridUnit * (desktop ? 11 : 18)
+    Layout.minimumHeight: Kirigami.Units.gridUnit * (desktop ? 8 : 20)
     Layout.preferredWidth: Kirigami.Units.gridUnit * 22
     Layout.preferredHeight: Kirigami.Units.gridUnit * 30
 
     collapseMarginsHint: true
 
-    function day(text) {
-        const parts = text.split("-");
-        return new Date(parts[0], parts[1] - 1, parts[2]).toLocaleDateString(Qt.locale(), "d MMM");
+    // Plasma keeps this alive after the popup closes. Building nothing while it
+    // is off screen means no work on each reading then.
+    readonly property bool shown: Window.window !== null && Window.window.visible
+
+    // Behind everything, footer included. On the desktop this replaces Plasma's
+    // background; in the popup it sits inside Plasma's frame.
+    background: Rectangle {
+        visible: full.fixedColors || (full.desktop && full.config.translucent)
+        radius: Kirigami.Units.cornerRadius * 2
+        color: Qt.alpha(full.colors.bg || Kirigami.Theme.backgroundColor,
+                        full.config.translucent ? full.config.backgroundOpacity / 100 : 1)
     }
 
-    component SectionTitle: Kirigami.Heading {
-        Layout.fillWidth: true
-        Layout.topMargin: Kirigami.Units.largeSpacing
-        level: 5
-        opacity: 0.7
+    contentItem: Loader {
+        active: full.shown
+        sourceComponent: full.desktop ? desktopView : popupView
     }
 
-    component Hint: PlasmaComponents.Label {
-        Layout.fillWidth: true
-        font: Kirigami.Theme.smallFont
-        opacity: 0.6
-        wrapMode: Text.WordWrap
-    }
+    Component {
+        id: desktopView
 
-    component Card: Rectangle {
-        default property alias content: inner.data
-
-        Layout.fillWidth: true
-        implicitHeight: inner.implicitHeight + Kirigami.Units.largeSpacing * 2
-        radius: Kirigami.Units.cornerRadius
-        color: Qt.alpha(Kirigami.Theme.textColor, 0.05)
-        border.color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
-
-        ColumnLayout {
-            id: inner
-            anchors.fill: parent
-            anchors.margins: Kirigami.Units.largeSpacing
-            spacing: Kirigami.Units.smallSpacing
+        Item {
+            DesktopView {
+                anchors.fill: parent
+                // Plasma's own background already leaves a margin.
+                anchors.margins: full.widget.ownBackground ? Kirigami.Units.largeSpacing : 0
+                widget: full.widget
+            }
         }
     }
 
-    component Speed: ColumnLayout {
-        id: figure
+    Component {
+        id: popupView
 
-        property string label
-        property real value
-        property color color
+        PlasmaComponents.ScrollView {
+            id: scroll
 
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        spacing: 0
+            contentWidth: availableWidth
+            PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
 
-        PlasmaComponents.Label {
-            text: figure.label
-            color: figure.color
-            font: Kirigami.Theme.smallFont
-        }
-        PlasmaComponents.Label {
-            text: popup.widget.live ? Logic.speed(figure.value) : "\u2013"
-            font.pixelSize: Kirigami.Theme.defaultFont.pixelSize * 2
-            font.weight: Font.DemiBold
-            font.features: { "tnum": 1 }
-        }
-    }
+            ColumnLayout {
+                width: scroll.availableWidth - Kirigami.Units.largeSpacing * 2
+                x: Kirigami.Units.largeSpacing
+                spacing: Kirigami.Units.smallSpacing
 
-    contentItem: PlasmaComponents.ScrollView {
-        id: scroll
-
-        contentWidth: availableWidth
-        PlasmaComponents.ScrollBar.horizontal.policy: PlasmaComponents.ScrollBar.AlwaysOff
-
-        ColumnLayout {
-            width: scroll.availableWidth - Kirigami.Units.largeSpacing * 2
-            x: Kirigami.Units.largeSpacing
-            spacing: Kirigami.Units.smallSpacing
-
-            Kirigami.InlineMessage {
-                Layout.fillWidth: true
-                Layout.topMargin: Kirigami.Units.largeSpacing
-                visible: popup.widget.problem !== ""
-                type: Kirigami.MessageType.Warning
-                text: popup.widget.problem
-            }
-
-            Card {
-                Layout.topMargin: Kirigami.Units.largeSpacing
-
-                RowLayout {
+                Kirigami.InlineMessage {
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.largeSpacing
-
-                    Speed {
-                        label: "\u2193 " + i18n("Download")
-                        value: popup.widget.down
-                        color: popup.widget.downColor
-                    }
-                    Speed {
-                        label: "\u2191 " + i18n("Upload")
-                        value: popup.widget.up
-                        color: popup.widget.upColor
-                    }
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    visible: full.widget.problem !== ""
+                    type: Kirigami.MessageType.Warning
+                    text: full.widget.problem
                 }
-
-                Item {
+                SpeedCard {
+                    widget: full.widget
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Kirigami.Units.gridUnit * 5
-                    Layout.topMargin: Kirigami.Units.smallSpacing
-
-                    // Gridlines at half and full scale.
-                    Repeater {
-                        model: [0, 0.5, 1]
-                        Rectangle {
-                            required property real modelData
-                            y: Math.round((parent.height - 1) * modelData)
-                            width: parent.width
-                            height: 1
-                            color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
-                        }
-                    }
-                    SpeedGraph {
-                        id: graph
-                        anchors.fill: parent
-                        points: popup.points
-                        downColor: popup.widget.downColor
-                        upColor: popup.widget.upColor
-                    }
-                    Hint {
-                        anchors.centerIn: parent
-                        width: implicitWidth
-                        visible: popup.points.length < 2
-                        text: i18n("No recent readings")
-                    }
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    showGraph: full.config.showGraph
                 }
-
-                RowLayout {
+                TodayCard {
+                    widget: full.widget
                     Layout.fillWidth: true
-
-                    Hint {
-                        text: i18n("5 min ago")
-                    }
-                    Hint {
-                        horizontalAlignment: Text.AlignHCenter
-                        text: popup.points.length > 1 ? i18n("scale %1", Logic.speed(graph.scaleTop)) : ""
-                    }
-                    Hint {
-                        horizontalAlignment: Text.AlignRight
-                        text: i18n("now")
-                    }
+                    visible: status !== null
+                        && (full.config.showToday || (full.config.showPlan && planState !== "none"))
+                    withToday: full.config.showToday
+                    withPlan: full.config.showPlan
                 }
-            }
-
-            Card {
-                visible: popup.status !== null
-
-                RowLayout {
+                AppList {
+                    widget: full.widget
                     Layout.fillWidth: true
-
-                    PlasmaComponents.Label {
-                        Layout.fillWidth: true
-                        text: i18n("Today")
-                        opacity: 0.7
-                    }
-                    Kirigami.Heading {
-                        level: 2
-                        text: popup.status ? Logic.bytes(popup.status.today_rx + popup.status.today_tx) : ""
-                    }
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    visible: full.config.showNow && available
+                    rows: full.config.appCount
                 }
-                Hint {
-                    horizontalAlignment: Text.AlignRight
-                    text: popup.status
-                        ? i18n("%1 down, %2 up", Logic.bytes(popup.status.today_rx), Logic.bytes(popup.status.today_tx))
-                        : ""
-                }
-
-                ColumnLayout {
-                    Layout.topMargin: Kirigami.Units.smallSpacing
-                    visible: popup.planState !== "none"
-                    spacing: 2
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Kirigami.Units.smallSpacing * 2
-                        radius: height / 2
-                        color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
-
-                        Rectangle {
-                            width: popup.planState === "none" ? 0
-                                : parent.width * Math.min(1, popup.plan.used / popup.plan.limit_bytes)
-                            height: parent.height
-                            radius: parent.radius
-                            color: popup.planState === "over" ? Kirigami.Theme.negativeTextColor
-                                : popup.planState === "warning" ? Kirigami.Theme.neutralTextColor
-                                : Kirigami.Theme.highlightColor
-                        }
-                    }
-                    Hint {
-                        text: popup.planState === "none" ? ""
-                            : i18n("%1 of %2 used, period ends %3", Logic.bytes(popup.plan.used),
-                                   Logic.bytes(popup.plan.limit_bytes), popup.day(popup.plan.period_end))
-                    }
-                    Hint {
-                        // Words as well as colour, for the two states that need attention.
-                        text: popup.planState === "over" ? i18n("Limit reached")
-                            : popup.planState === "warning"
-                                ? i18n("On course for %1, over your limit", Logic.bytes(popup.plan.projected))
-                            : popup.planState === "ok"
-                                ? i18n("On course for %1", Logic.bytes(popup.plan.projected))
-                            : ""
-                    }
-                }
-            }
-
-            SectionTitle {
-                visible: popup.widget.live
-                text: i18n("Using the network now")
-            }
-            Hint {
-                visible: popup.widget.live && popup.nowApps.length === 0
-                text: i18n("Nothing is using the network")
-            }
-            Repeater {
-                model: popup.nowApps
-                AppRow {
-                    required property var modelData
+                AppList {
+                    widget: full.widget
                     Layout.fillWidth: true
-                    name: modelData.name
-                    icon: modelData.icon || ""
-                    detail: "\u2193 " + Logic.speed(modelData.down) + "   \u2191 " + Logic.speed(modelData.up)
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    today: true
+                    visible: full.config.showTop && available
+                    rows: full.config.appCount
                 }
-            }
-
-            SectionTitle {
-                visible: popup.status !== null
-                text: i18n("Top apps today")
-            }
-            Hint {
-                visible: popup.status !== null && popup.todayApps.length === 0
-                text: i18n("No data used yet today")
-            }
-            Repeater {
-                model: popup.todayApps
-                AppRow {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    name: modelData.name
-                    icon: modelData.icon || ""
-                    detail: Logic.bytes(modelData.rx + modelData.tx)
-                    // Relative to the largest app, which is first.
-                    share: (modelData.rx + modelData.tx)
-                        / Math.max(1, popup.todayApps[0].rx + popup.todayApps[0].tx)
+                ThemedButton {
+                    Layout.alignment: Qt.AlignRight
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    Layout.bottomMargin: Kirigami.Units.largeSpacing
+                    visible: full.fixedColors
+                    ink: full.ink
+                    text: i18n("Open Traflet")
+                    onClicked: full.widget.openApp()
                 }
             }
         }
     }
 
     footer: PlasmaExtras.PlasmoidHeading {
+        visible: !full.desktop && !full.fixedColors
         position: PlasmaComponents.ToolBar.Footer
 
         contentItem: RowLayout {
@@ -285,7 +129,7 @@ PlasmaExtras.Representation {
             PlasmaComponents.Button {
                 icon.name: "traflet"
                 text: i18n("Open Traflet")
-                onClicked: popup.widget.openApp()
+                onClicked: full.widget.openApp()
             }
         }
     }
