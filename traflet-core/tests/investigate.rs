@@ -176,3 +176,26 @@ fn a_period_can_start_on_any_day_and_uses_the_months_last_when_shorter() {
     assert_eq!(period("2028-02-29"), is("2028-02-29", "2028-03-30"));
     assert_eq!(period("2027-01-05"), is("2026-12-31", "2027-01-30"));
 }
+
+#[test]
+fn an_updater_lumped_under_other_is_moved_out_of_its_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("usage.db");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE usage (day TEXT, app TEXT, rx_bytes INT, tx_bytes INT);
+             CREATE TABLE usage_detail (day TEXT, hour INT, app TEXT, network TEXT, program TEXT, folder TEXT,
+                 unit TEXT, rx_bytes INT, tx_bytes INT);
+             CREATE TABLE heartbeat (ts INT);
+             INSERT INTO usage VALUES ('2026-12-26','other',100,10);
+             INSERT INTO usage_detail VALUES ('2026-12-26',9,'other','Wifi','/usr/bin/dnf5','/','session-c3.scope',70,7);",
+        )
+        .unwrap();
+    let paths = Paths { db, live: dir.path().join("live.tsv"), settings: dir.path().join("settings.json") };
+    let report = Core::with_app_dirs(paths, &[]).report("2026-12-26", "2026-12-26", 0);
+
+    let apps: Vec<_> = report.apps.iter().map(|a| (a.name.as_str(), a.rx, a.tx)).collect();
+    assert_eq!(apps, [("Software updates", 70, 7), ("Other", 30, 3)]);
+    assert_eq!((report.rx, report.tx), (100, 10));
+}

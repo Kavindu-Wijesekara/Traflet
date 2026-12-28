@@ -11,12 +11,15 @@ pub struct Entry {
 
 pub struct Names {
     entries: HashMap<String, Entry>,
+    /// Lowercased ids and window classes, for keys that are not exactly an id.
+    aliases: HashMap<String, Entry>,
 }
 
 impl Names {
     /// Earlier directories win, as in the XDG search order.
     pub fn load(dirs: &[PathBuf]) -> Names {
         let mut entries = HashMap::new();
+        let mut aliases = HashMap::new();
         for dir in dirs {
             let Ok(files) = std::fs::read_dir(dir) else { continue };
             for path in files.flatten().map(|f| f.path()) {
@@ -27,12 +30,20 @@ impl Names {
                 if entries.contains_key(id) {
                     continue;
                 }
-                if let Some(entry) = std::fs::read_to_string(&path).ok().and_then(|t| parse(&t)) {
+                if let Some((entry, class)) = std::fs::read_to_string(&path).ok().and_then(|t| parse(&t)) {
+                    for alias in [Some(id), class.as_deref()].into_iter().flatten() {
+                        aliases.entry(alias.to_lowercase()).or_insert_with(|| entry.clone());
+                    }
                     entries.insert(id.to_string(), entry);
                 }
             }
         }
-        Names { entries }
+        Names { entries, aliases }
+    }
+
+    /// Whether the desktop has an app entry for this key.
+    pub fn has(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
     }
 
     pub fn lookup(&self, key: &str) -> Entry {
@@ -55,13 +66,15 @@ impl Names {
         let key = if key == "MainThread" { "node" } else { key };
         self.entries
             .get(key)
+            .or_else(|| self.aliases.get(&key.to_lowercase()))
             .cloned()
             .unwrap_or_else(|| Entry { name: key.into(), icon: None })
     }
 }
 
-fn parse(text: &str) -> Option<Entry> {
-    let (mut name, mut icon, mut in_main) = (None, None, false);
+/// The entry, and the window class it declares.
+fn parse(text: &str) -> Option<(Entry, Option<String>)> {
+    let (mut name, mut icon, mut class, mut in_main) = (None, None, None, false);
     for line in text.lines() {
         if line.starts_with('[') {
             in_main = line.trim() == "[Desktop Entry]";
@@ -69,11 +82,12 @@ fn parse(text: &str) -> Option<Entry> {
             match line.split_once('=') {
                 Some(("Name", v)) => name = Some(v.trim().to_string()),
                 Some(("Icon", v)) => icon = Some(v.trim().to_string()),
+                Some(("StartupWMClass", v)) => class = Some(v.trim().to_string()),
                 _ => {}
             }
         }
     }
-    Some(Entry { name: name?, icon })
+    Some((Entry { name: name?, icon }, class))
 }
 
 #[cfg(test)]

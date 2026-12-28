@@ -7,11 +7,16 @@ mod dates;
 mod db;
 mod live;
 mod names;
+mod resolve;
 mod network;
 mod settings;
 
 use names::{Entry, Names};
 use serde::Serialize;
+use crate::resolve::Resolver;
+use rusqlite::Connection;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -209,7 +214,11 @@ pub struct Status {
 pub struct Core {
     paths: Paths,
     names: Names,
+    /// Worked out again from the database once it is old.
+    resolver: Mutex<Option<(Instant, Arc<Resolver>)>>,
 }
+
+const RESOLVE_EVERY: Duration = Duration::from_secs(60);
 
 impl Core {
     pub fn new(paths: Paths) -> Core {
@@ -219,7 +228,28 @@ impl Core {
     /// Takes app names from these `applications` folders instead of the
     /// desktop's. Earlier folders win.
     pub fn with_app_dirs(paths: Paths, dirs: &[PathBuf]) -> Core {
-        Core { paths, names: Names::load(dirs) }
+        Core { paths, names: Names::load(dirs), resolver: Mutex::new(None) }
+    }
+
+    /// The database, read through the resolver. `None` when there is none yet.
+    fn connect(&self) -> rusqlite::Result<Option<Connection>> {
+        let Some(conn) = db::open(&self.paths.db)? else { return Ok(None) };
+        self.resolver(Some(&conn))?.apply(&conn)?;
+        Ok(Some(conn))
+    }
+
+    /// The last one learnt, or a new one from `conn` when that is old.
+    fn resolver(&self, conn: Option<&Connection>) -> rusqlite::Result<Arc<Resolver>> {
+        let mut cached = self.resolver.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, resolver)) = cached.as_ref()
+            && (at.elapsed() < RESOLVE_EVERY || conn.is_none())
+        {
+            return Ok(Arc::clone(resolver));
+        }
+        let Some(conn) = conn else { return Ok(Arc::default()) };
+        let resolver = Arc::new(Resolver::learn(conn, |key| self.names.has(key))?);
+        *cached = Some((Instant::now(), Arc::clone(&resolver)));
+        Ok(resolver)
     }
 
     pub fn report(&self, from: &str, to: &str, now_secs: u64) -> Report {
@@ -264,7 +294,7 @@ impl Core {
         filter: &Filter,
         now_secs: u64,
     ) -> rusqlite::Result<()> {
-        let Some(conn) = db::open(&self.paths.db)? else { return Ok(()) };
+        let Some(conn) = self.connect()? else { return Ok(()) };
         // One transaction, so the totals agree with each other.
         let conn = conn.unchecked_transaction()?;
         let settings = self.settings();
@@ -296,7 +326,7 @@ impl Core {
         let settings = self.settings();
         let labels = &settings.network_labels;
         let (mut rows, mut hours) = (Vec::new(), Vec::new());
-        if let Some(conn) = db::open(&self.paths.db).map_err(text)? {
+        if let Some(conn) = self.connect().map_err(text)? {
             rows = network::days(&conn, &range[0], &range[range.len() - 1], filter, labels).map_err(text)?;
             if let [day] = range.as_slice() {
                 hours = by_hour(network::hourly(&conn, day, day, filter, labels).map_err(text)?);
@@ -313,7 +343,7 @@ impl Core {
     /// The apps that used data in one hour of one day.
     pub fn hour_apps(&self, day: &str, hour: u8, filter: &Filter) -> Result<Vec<AppTotal>, String> {
         dates::day(day)?;
-        let Some(conn) = db::open(&self.paths.db).map_err(text)? else { return Ok(Vec::new()) };
+        let Some(conn) = self.connect().map_err(text)? else { return Ok(Vec::new()) };
         let settings = self.settings();
         let mut rows = by_hour(network::hourly(&conn, day, day, filter, &settings.network_labels).map_err(text)?);
         rows.retain(|r| r.when == hour);
@@ -325,7 +355,7 @@ impl Core {
     /// Usage in the range by network label.
     pub fn networks(&self, from: &str, to: &str) -> Result<Vec<NetworkTotal>, String> {
         let range = dates::range(from, to)?;
-        match db::open(&self.paths.db).map_err(text)? {
+        match self.connect().map_err(text)? {
             Some(conn) => self
                 .network_totals(&conn, &range[0], &range[range.len() - 1], &Filter::default(), |_| true)
                 .map_err(text),
@@ -335,7 +365,7 @@ impl Core {
 
     /// Every network ever recorded, by connection name.
     pub fn known_networks(&self) -> Result<Vec<String>, String> {
-        match db::open(&self.paths.db).map_err(text)? {
+        match self.connect().map_err(text)? {
             Some(conn) => db::networks(&conn).map_err(text),
             None => Ok(Vec::new()),
         }
@@ -357,7 +387,7 @@ impl Core {
             fresh: false,
             hidden: settings.hidden.contains(name),
         };
-        let Some(conn) = db::open(&self.paths.db).map_err(text)? else { return Ok(details) };
+        let Some(conn) = self.connect().map_err(text)? else { return Ok(details) };
         let is_it = |key: &str| self.named(key, &settings).name == name;
 
         details.networks = self.network_totals(&conn, from, to, filter, is_it).map_err(text)?;
@@ -407,7 +437,7 @@ impl Core {
                 merged = true;
             }
             // An app recorded under this name has to move too.
-            let recorded = match db::open(&self.paths.db).map_err(text)? {
+            let recorded = match self.connect().map_err(text)? {
                 Some(conn) => {
                     db::app_days(&conn).map_err(text)?.iter().any(|(key, ..)| self.names.lookup(key).name == name)
                 }
@@ -469,7 +499,9 @@ impl Core {
 
     /// The name and icon of an app key, with the user's own name for it.
     fn named(&self, key: &str, settings: &Settings) -> Entry {
-        let mut entry = self.names.lookup(key);
+        // The live feed does not come from the database, so resolve it here.
+        let resolver = self.resolver(None).unwrap_or_default();
+        let mut entry = self.names.lookup(resolver.key(key, "", ""));
         if let Some(name) = settings.aliases.get(&entry.name) {
             entry.name = name.clone();
         }
@@ -594,7 +626,7 @@ impl Core {
         let mut used = 0;
         // Days before recording began must not drag the daily average down.
         let mut counted_from = start;
-        if let Some(conn) = db::open(&self.paths.db).map_err(text)? {
+        if let Some(conn) = self.connect().map_err(text)? {
             // Local traffic does not use the data plan.
             let internet = Filter { network: network.map(Into::into), traffic: Traffic::Internet };
             let rows = network::days(&conn, &dates::text(start), &dates::text(today), &internet, &settings.network_labels)
@@ -629,7 +661,7 @@ impl Core {
     pub fn export_csv_on(&self, from: &str, to: &str, filter: &Filter) -> Result<String, String> {
         let range = dates::range(from, to)?;
         let mut lines: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
-        if let Some(conn) = db::open(&self.paths.db).map_err(text)? {
+        if let Some(conn) = self.connect().map_err(text)? {
             let settings = self.settings();
             let labels = &settings.network_labels;
             for row in network::days(&conn, &range[0], &range[range.len() - 1], filter, labels).map_err(text)? {
