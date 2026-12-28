@@ -16,7 +16,7 @@ if [ -z "$user" ] && [ -n "${PKEXEC_UID:-}" ]; then
 fi
 if [ -n "$user" ] && [ "$user" != root ]; then
     usermod -aG traflet "$user"
-    echo "Traflet: $user may now read the history. Log out and in once before opening it."
+    echo "Traflet: $user may now read the history. Restart the computer before opening it."
 else
-    echo "Traflet: run 'sudo usermod -aG traflet YOUR_NAME', then log out and in, to see the history."
+    echo "Traflet: run 'sudo usermod -aG traflet YOUR_NAME', then restart the computer, to see the history."
 fi

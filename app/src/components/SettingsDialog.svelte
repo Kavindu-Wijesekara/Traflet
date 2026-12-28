@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version } from '../../package.json';
   import { api } from '../lib/api';
   import { gigas, limitBytes } from '../lib/format';
   import { keepPrefs, prefs } from '../lib/prefs.svelte';
@@ -180,7 +181,7 @@
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
     <footer>
-      <span></span>
+      <span class="version">Traflet {version}</span>
       <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
       <button class="btn solid" disabled={!ready && !error}>Save</button>
     </footer>
@@ -218,4 +219,5 @@
   [role='alert'] { margin-top: 14px; }
   footer { display: flex; gap: 8px; margin-top: 20px; }
   footer span { flex: 1; }
+  .version { color: var(--ink-2); font-size: 12px; }
 </style>

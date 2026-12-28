@@ -3708,7 +3708,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "traflet"
-version = "0.2.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "traflet-core"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "chrono",
  "freedesktop-icons",

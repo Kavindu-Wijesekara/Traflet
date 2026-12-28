@@ -29,8 +29,9 @@ never blocks or changes traffic.
 
 ## Install
 
-> No package has been released yet, and the packages are untested. For now,
-> [build from source](#build-from-source).
+> This is a beta. The packages are built and tested on GitHub, but installing them
+> has not been tried on Fedora, Debian, Ubuntu, openSUSE or Arch yet. Please
+> [report problems](https://github.com/Kavindu-Wijesekara/Traflet/issues).
 
 Download the package for your system from the
 [releases page](https://github.com/Kavindu-Wijesekara/Traflet/releases), then:
@@ -40,7 +41,7 @@ Download the package for your system from the
     sudo zypper install ./traflet-*.rpm         # openSUSE (asks about the unsigned package)
     sudo pacman -U ./traflet-*.pkg.tar.zst      # Arch
 
-**Then log out and in once.** Only members of the `traflet` group may read the
+**Then restart the computer.** (Logging out is not always enough.) Only members of the `traflet` group may read the
 history. The installer adds you to it; to add someone else:
 
     sudo usermod -aG traflet NAME
@@ -94,6 +95,13 @@ Node 24, and the WebKitGTK 4.1, GTK 3 and librsvg development packages.
 Then `sudo bash install.sh` (and `sudo bash uninstall.sh` to remove it). To make
 the packages instead, install [nFPM](https://nfpm.goreleaser.com) and run
 `bash packaging/build.sh`.
+
+## Releasing
+
+    sh packaging/version.sh 0.2.0-beta.2
+
+Update `CHANGELOG.md`, commit, then push a tag of the same name with a `v` in
+front. GitHub builds the packages and publishes the release.
 
 ## Licence
 

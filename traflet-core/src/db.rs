@@ -44,7 +44,7 @@ pub fn open(path: &Path) -> Result<Option<Connection>> {
 fn no_access() -> Error {
     Error::SqliteFailure(
         ffi::Error::new(ffi::SQLITE_PERM),
-        Some("Your account may not read the history yet. Run: sudo usermod -aG traflet $USER, then log out and in again.".into()),
+        Some("Your account may not read the history yet. Run: sudo usermod -aG traflet $USER, then restart the computer.".into()),
     )
 }
 

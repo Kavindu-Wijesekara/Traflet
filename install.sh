@@ -43,7 +43,7 @@ install -Dm644 "$here/packaging/traflet.sysusers" /etc/sysusers.d/traflet.conf
 systemd-sysusers /etc/sysusers.d/traflet.conf
 if ! id -nG "$SUDO_USER" | grep -qw traflet; then
     usermod -aG traflet "$SUDO_USER"
-    echo "Added $SUDO_USER to the traflet group. Log out and in once before opening Traflet."
+    echo "Added $SUDO_USER to the traflet group. Restart the computer before opening Traflet."
 fi
 
 if command -v restorecon >/dev/null; then

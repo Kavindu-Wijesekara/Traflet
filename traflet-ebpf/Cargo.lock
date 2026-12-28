@@ -233,11 +233,11 @@ dependencies = [
 
 [[package]]
 name = "traflet-common"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 
 [[package]]
 name = "traflet-ebpf"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "aya-ebpf",
  "traflet-common",

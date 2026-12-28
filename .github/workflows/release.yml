@@ -18,6 +18,8 @@ jobs:
     container: ubuntu:22.04
     steps:
       - uses: actions/checkout@v7
+      - name: The tag must match the version in the code
+        run: test "v$(sh packaging/version.sh)" = "$GITHUB_REF_NAME"
       - run: bash packaging/ci-setup.sh
       - run: |
           source /opt/traflet-build/env
@@ -37,6 +39,10 @@ jobs:
         with:
           name: packages
           path: dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Traflet ${GITHUB_REF_NAME#v}" --generate-notes
+      # A version with a "-", such as 1.0.0-rc.1, is marked as a pre-release.
+      - run: |
+          case "$GITHUB_REF_NAME" in *-*) kind=--prerelease ;; *) kind= ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* $kind --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Traflet ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

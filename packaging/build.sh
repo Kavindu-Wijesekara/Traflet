@@ -16,10 +16,14 @@ cp "$CARGO_TARGET_DIR"/release/{traflet-collector,traflet-status} "$window_targe
 strip dist/bin/*
 
 export VERSION
-VERSION=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json)
+VERSION=$(sh packaging/version.sh)
 for packager in deb rpm archlinux; do
     "${NFPM:-nfpm}" package --config packaging/nfpm.yaml --packager "$packager" --target dist/
 done
 rm -rf dist/bin
+# Pre-release packages are named with "~", which GitHub would rename on upload.
+for package in dist/*~*; do
+    if [[ -e $package ]]; then mv "$package" "${package//\~/-}"; fi
+done
 (cd dist && sha256sum -- * >SHA256SUMS)
 ls -l dist
