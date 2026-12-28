@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# Containers default to "sh", which has no "source".
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
     runs-on: ubuntu-latest
