@@ -97,5 +97,8 @@ the packages instead, install [nFPM](https://nfpm.goreleaser.com) and run
 
 ## Licence
 
+Some tool icons come from [Simple Icons](https://simpleicons.org) (CC0). The
+brands are trademarks of their owners.
+
 [MIT](LICENSE). The kernel programs in `traflet-ebpf` are also available under
 the [GPL-2.0](traflet-ebpf/LICENSE-GPL2), as the kernel expects.
