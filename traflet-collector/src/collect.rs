@@ -2,7 +2,7 @@
 
 use crate::account::{Iface, Origin, Sample};
 use crate::networks::Networks;
-use crate::appkey::app_key;
+use crate::appkey::{app_key, is_container_helper};
 use traflet_common::{Key, PRIVATE_PEER, Value};
 use std::collections::HashMap;
 
@@ -61,18 +61,21 @@ pub fn samples(
             let process = processes.get(&key.tgid);
             let program = process.map_or_else(|| thread.trim_end_matches('\0'), |p| p.name.as_str());
             let app = app_key(&group.path, program, &group.program);
-            // Only containers: browser sandboxes have namespaces of their own too.
-            let iface = if !(group.own_netns && app == "containers") {
+            // Only containers: browser sandboxes have namespaces of their own
+            // too. A helper's sockets are the host's.
+            let inside = group.own_netns && app == "containers" && !is_container_helper(program);
+            let iface = if !inside {
                 interfaces.get(&key.ifindex).copied().unwrap_or(Iface::Physical)
-            } else if key.ifindex == 1 || key.flags & PRIVATE_PEER != 0 {
-                // Interface 1 is always a namespace's own loopback.
+            } else if key.ifindex == 1 || key.flags & PRIVATE_PEER != 0 || group.path.starts_with("/user.slice/") {
+                // Interface 1 is always a namespace's own loopback. A user's
+                // own container is counted again by its helper on the host.
                 Iface::Loopback
             } else {
                 Iface::Physical
             };
             // A container's card numbers are its own, and a tunnel rides on the
             // default network.
-            let card = (iface == Iface::Physical && !(group.own_netns && app == "containers")).then_some(key.ifindex);
+            let card = (iface == Iface::Physical && !inside).then_some(key.ifindex);
             let unit = if LUMPED.contains(&app.as_str()) { group.path.rsplit('/').next().unwrap_or("") } else { "" };
             // A socket opened before the service started has no known creator.
             // The group's main process is the best answer for those only.
@@ -151,6 +154,14 @@ mod tests {
         // 7 is the host's tunnel, but inside the container it means nothing.
         assert_eq!(run(&[row(1, 7, 0)]), [("containers".into(), Iface::Physical, false)]);
         assert_eq!(run(&[row(1, 1, 0)]), [("containers".into(), Iface::Loopback, false)]);
+    }
+
+    #[test]
+    fn a_users_own_container_is_left_to_its_helper() {
+        let path = "/user.slice/user-1000.slice/libpod-ab.scope/container";
+        let groups = [(1, Group { path: path.into(), own_netns: true, ..Group::default() })].into();
+        let got = samples(&[row(1, 2, 0)], &groups, &HashMap::new(), &HashMap::new(), &Networks::default());
+        assert_eq!(got[0].iface, Iface::Loopback);
     }
 
     #[test]

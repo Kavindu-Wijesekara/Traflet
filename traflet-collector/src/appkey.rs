@@ -25,9 +25,17 @@ const UPDATE_UNITS: &[&str] = &[
     "fwupd-refresh.service",
 ];
 
+/// Programs that carry a rootless container's traffic on the host.
+pub fn is_container_helper(comm: &str) -> bool {
+    comm.starts_with("pasta") || comm == "slirp4netns" || comm == "rootlessport"
+}
+
 pub fn app_key(cgroup_path: &str, comm: &str, program: &str) -> String {
-    let last = cgroup_path.rsplit('/').next().unwrap_or("");
-    if last.ends_with(".scope") && (last.starts_with("docker-") || last.starts_with("libpod-")) {
+    // Containers may put their processes in a group below their own scope.
+    let container = cgroup_path
+        .split('/')
+        .any(|part| part.ends_with(".scope") && (part.starts_with("docker-") || part.starts_with("libpod-")));
+    if container || is_container_helper(comm) {
         return "containers".into();
     }
     // The deepest "app-" unit wins: terminals nest tab scopes inside theirs.
@@ -137,6 +145,13 @@ mod tests {
         assert_eq!(app_key("/system.slice/docker-731de2f6.scope", "x", ""), "containers");
         assert_eq!(key("libpod-99aa.scope", "x"), "containers");
         assert_eq!(app_key("/system.slice/docker.service", "x", ""), "system");
+    }
+
+    #[test]
+    fn nested_groups_and_helpers_are_containers() {
+        assert_eq!(key("libpod-99aa.scope/container", "apt"), "containers");
+        assert_eq!(key("app-org.kde.konsole-1.scope", "pasta.avx2"), "containers");
+        assert_eq!(key("session-c3.scope", "slirp4netns"), "containers");
     }
 
     #[test]
