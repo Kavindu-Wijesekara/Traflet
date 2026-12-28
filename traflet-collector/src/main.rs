@@ -15,9 +15,9 @@ use traflet_collector::appkey::SHARED_LABEL;
 use traflet_common::{Key, Value};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -40,7 +40,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let live_path = given.as_ref().map_or_else(|| DEFAULT_LIVE.into(), |db| db.with_file_name("live.tsv"));
     let db = given.unwrap_or_else(|| DEFAULT_DB.into());
     if let Some(dir) = db.parent() {
-        fs::create_dir_all(dir)?;
+        // Closed to other accounts if it is made here.
+        DirBuilder::new().recursive(true).mode(0o750).create(dir)?;
     }
     if !Path::new(CGROUP_ROOT).join("cgroup.controllers").exists() {
         return Err(format!("Traflet needs cgroup v2 mounted at {CGROUP_ROOT}").into());
@@ -87,7 +88,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let rows: Vec<_> = rows.into_iter().collect();
         // After reading, so that new groups and processes are already there.
-        walk(Path::new(CGROUP_ROOT), &own_netns, &mut groups);
+        let mut seen = HashSet::new();
+        walk(Path::new(CGROUP_ROOT), &own_netns, &mut groups, &mut seen);
+        collect::prune(&mut groups, &seen, &rows);
         read_interfaces(&mut interfaces);
         read_processes(&rows, &mut processes);
         if asked.is_none_or(|at| at.elapsed() >= NETWORKS_EVERY) {
@@ -182,8 +185,9 @@ fn write(store: &Store, pending: &mut Pending) {
 
 /// Remembers each cgroup by its id (the directory's inode). Entries are kept
 /// after the cgroup is gone, so a short-lived app keeps its name.
-fn walk(dir: &Path, own_netns: &Path, groups: &mut HashMap<u64, Group>) {
+fn walk(dir: &Path, own_netns: &Path, groups: &mut HashMap<u64, Group>, seen: &mut HashSet<u64>) {
     if let Ok(meta) = fs::metadata(dir) {
+        seen.insert(meta.ino());
         let group = groups.entry(meta.ino()).or_insert_with(|| Group {
             path: dir.strip_prefix(CGROUP_ROOT).map_or_else(
                 |_| String::new(),
@@ -208,7 +212,7 @@ fn walk(dir: &Path, own_netns: &Path, groups: &mut HashMap<u64, Group>) {
     }
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            walk(&entry.path(), own_netns, groups);
+            walk(&entry.path(), own_netns, groups, seen);
         }
     }
 }

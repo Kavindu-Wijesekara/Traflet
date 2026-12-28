@@ -1,7 +1,9 @@
 //! Files the window reads and writes: app icons and CSV exports.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::fs::{self, File};
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
+use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -34,7 +36,8 @@ pub fn save_csv(dir: &Path, from: &str, to: &str, text: &str) -> Result<PathBuf,
     for n in 1..1000 {
         let copy = if n == 1 { String::new() } else { format!("-{n}") };
         let path = dir.join(format!("traflet-{period}{copy}.csv"));
-        let mut file = match File::create_new(&path) {
+        // Only for its owner: the history itself is not open to every account.
+        let mut file = match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -54,12 +57,20 @@ fn is_day(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("traflet-app-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_export_is_readable_by_its_owner_only() {
+        let dir = temp("csv-mode");
+        let path = save_csv(&dir, "2026-12-26", "2026-12-26", "a").unwrap();
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
     }
 
     #[test]

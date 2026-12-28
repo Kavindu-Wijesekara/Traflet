@@ -4,7 +4,7 @@ use crate::account::{Iface, Origin, Sample};
 use crate::networks::Networks;
 use crate::appkey::{app_key, is_container_helper};
 use traflet_common::{Key, PRIVATE_PEER, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Group {
@@ -44,6 +44,13 @@ pub fn host_iface(name: &str, kind: u32) -> Iface {
     } else {
         Iface::Physical
     }
+}
+
+/// Forgets groups that are gone and that no counter refers to, so that making
+/// and removing groups cannot use up memory.
+pub fn prune(groups: &mut HashMap<u64, Group>, existing: &HashSet<u64>, rows: &[(Key, Value)]) {
+    let counted: HashSet<u64> = rows.iter().map(|(key, _)| key.cgroup_id).collect();
+    groups.retain(|id, _| existing.contains(id) || counted.contains(id));
 }
 
 pub fn samples(
@@ -128,6 +135,15 @@ mod tests {
             .into_iter()
             .map(|s| (s.app, s.iface, s.vpn_carrier))
             .collect()
+    }
+
+    #[test]
+    fn a_gone_group_is_kept_only_while_it_has_counters() {
+        let mut all = groups();
+        prune(&mut all, &[1].into(), &[row(2, 2, 0)]);
+        let mut left: Vec<_> = all.into_keys().collect();
+        left.sort();
+        assert_eq!(left, [1, 2]);
     }
 
     #[test]

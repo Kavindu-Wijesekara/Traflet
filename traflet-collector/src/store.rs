@@ -2,6 +2,8 @@
 
 use crate::account::Origin;
 use rusqlite::{Connection, Result, params};
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,6 +13,10 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
+        // Made here so that it is never open to every account, also when the
+        // collector is started by hand. SQLite gives its journal the same mode.
+        // A failure shows up when SQLite opens it.
+        let _ = OpenOptions::new().append(true).create(true).mode(0o640).open(path);
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         // Default rollback journal on purpose: a WAL database cannot be read
@@ -119,6 +125,15 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_new_database_is_closed_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("u.db");
+        Store::open(&path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o027, 0);
     }
 
     #[test]
