@@ -27,7 +27,7 @@ const UPDATE_UNITS: &[&str] = &[
 
 /// Programs that carry a rootless container's traffic on the host.
 pub fn is_container_helper(comm: &str) -> bool {
-    comm.starts_with("pasta") || comm == "slirp4netns" || comm == "rootlessport"
+    comm == "pasta" || comm.starts_with("pasta.") || comm == "slirp4netns" || comm == "rootlessport"
 }
 
 pub fn app_key(cgroup_path: &str, comm: &str, program: &str) -> String {

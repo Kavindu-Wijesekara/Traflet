@@ -32,7 +32,7 @@ fn file_name(path: &str) -> &str {
 fn known(name: &str) -> Option<&'static str> {
     if UPDATERS.contains(&name) {
         Some("updates")
-    } else if name.starts_with("pasta") || name == "slirp4netns" || name == "rootlessport" {
+    } else if name == "pasta" || name.starts_with("pasta.") || name == "slirp4netns" || name == "rootlessport" {
         Some("containers")
     } else {
         None
