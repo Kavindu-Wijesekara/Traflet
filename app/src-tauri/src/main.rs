@@ -8,6 +8,7 @@ mod frames;
 use traflet_core::{AppTotal, Core, Details, Filter, History, Live, NetworkTotal, Paths, Plan, Report, Settings, Tick};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_window_state::StateFlags;
 
 // `(async)` keeps file and database reads off the window's own thread.
 
@@ -128,6 +129,13 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
+        // Where and how big the window was. Wayland decides positions itself,
+        // so there only the size and the maximized state come back.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .build(),
+        )
         .manage(Core::new(Paths::from_env()))
         .manage(frames::Frames::default())
         .invoke_handler(tauri::generate_handler![

@@ -18,6 +18,7 @@ traflet-core = { path = "../../traflet-core" }
 gtk = "0.19"
 tauri = { version = "2.13", features = [] }
 tauri-plugin-single-instance = "2.5"
+tauri-plugin-window-state = "2"
 
 [profile.release]
 codegen-units = 1
